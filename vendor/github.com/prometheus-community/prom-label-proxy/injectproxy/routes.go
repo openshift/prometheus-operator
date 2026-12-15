@@ -30,6 +30,7 @@ import (
 	"slices"
 	"sort"
 	"strings"
+	"time"
 
 	"github.com/efficientgo/core/merrors"
 	"github.com/metalmatze/signal/server/signalhttp"
@@ -72,6 +73,7 @@ type options struct {
 	labelMatchersForRulesAPI bool
 	parserOptions            parser.Options
 	rewriteHostHeader        string
+	httpTimeout              time.Duration
 }
 
 type Option interface {
@@ -167,24 +169,10 @@ func WithRegexMatch() Option {
 	})
 }
 
-// WithPromqlDurationExpressionParsing enables parsing of duration expressions in the PromQL parser.
-func WithPromqlDurationExpressionParsing() Option {
-	return optionFunc(func(o *options) {
-		o.parserOptions.ExperimentalDurationExpr = true
-	})
-}
-
 // WithPromqlExperimentalFunctions enables parsing of experimental functions in the PromQL parser.
 func WithPromqlExperimentalFunctions() Option {
 	return optionFunc(func(o *options) {
 		o.parserOptions.EnableExperimentalFunctions = true
-	})
-}
-
-// WithPromqlExtendedRangeSelectors enables extended range selectors in the PromQL parser.
-func WithPromqlExtendedRangeSelectors() Option {
-	return optionFunc(func(o *options) {
-		o.parserOptions.EnableExtendedRangeSelectors = true
 	})
 }
 
@@ -201,6 +189,13 @@ func WithPromqlBinopFillModifiers() Option {
 func WithRewriteHostHeader(host string) Option {
 	return optionFunc(func(o *options) {
 		o.rewriteHostHeader = host
+	})
+}
+
+// WithHTTPTimeout sets a timeout on proxied HTTP requests. If zero, no timeout is applied.
+func WithHTTPTimeout(d time.Duration) Option {
+	return optionFunc(func(o *options) {
+		o.httpTimeout = d
 	})
 }
 
@@ -278,9 +273,12 @@ type ExtractLabeler interface {
 	ExtractLabel(next http.HandlerFunc) http.Handler
 }
 
-// HTTPFormEnforcer enforces a label value extracted from the HTTP form and query parameters.
+// HTTPFormEnforcer enforces a label value extracted from the HTTP form and/or query parameters.
 type HTTPFormEnforcer struct {
 	ParameterName string
+	// QueryOnly when true extracts ParameterName only from the URL query parameters. Requests with non-empty
+	// POST form values for that parameter are rejected with HTTP 400.
+	QueryOnly bool
 }
 
 // ExtractLabel implements the ExtractLabeler interface.
@@ -288,7 +286,7 @@ func (hff HTTPFormEnforcer) ExtractLabel(next http.HandlerFunc) http.Handler {
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		labelValues, err := hff.getLabelValues(r)
 		if err != nil {
-			prometheusAPIError(w, humanFriendlyErrorMessage(err), http.StatusBadRequest)
+			prometheusAPIError(w, r, humanFriendlyErrorMessage(err), http.StatusBadRequest)
 			return
 		}
 
@@ -300,7 +298,7 @@ func (hff HTTPFormEnforcer) ExtractLabel(next http.HandlerFunc) http.Handler {
 		// Remove the param from the PostForm.
 		if r.Method == http.MethodPost {
 			if err := r.ParseForm(); err != nil {
-				prometheusAPIError(w, fmt.Sprintf("Failed to parse the PostForm: %v", err), http.StatusInternalServerError)
+				prometheusAPIError(w, r, fmt.Sprintf("Failed to parse the PostForm: %v", err), http.StatusInternalServerError)
 				return
 			}
 			if r.PostForm.Get(hff.ParameterName) != "" {
@@ -323,7 +321,15 @@ func (hff HTTPFormEnforcer) getLabelValues(r *http.Request) ([]string, error) {
 		return nil, fmt.Errorf("the form data can not be parsed: %w", err)
 	}
 
-	formValues := removeEmptyValues(r.Form[hff.ParameterName])
+	values := r.Form
+	if hff.QueryOnly {
+		if len(removeEmptyValues(r.PostForm[hff.ParameterName])) > 0 {
+			return nil, fmt.Errorf("the %q parameter must not be provided in the POST form body when query-param-only mode is enabled", hff.ParameterName)
+		}
+		values = r.URL.Query()
+	}
+
+	formValues := removeEmptyValues(values[hff.ParameterName])
 	if len(formValues) == 0 {
 		return nil, fmt.Errorf("the %q query parameter must be provided", hff.ParameterName)
 	}
@@ -342,7 +348,7 @@ func (hhe HTTPHeaderEnforcer) ExtractLabel(next http.HandlerFunc) http.Handler {
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		labelValues, err := hhe.getLabelValues(r)
 		if err != nil {
-			prometheusAPIError(w, humanFriendlyErrorMessage(err), http.StatusBadRequest)
+			prometheusAPIError(w, r, humanFriendlyErrorMessage(err), http.StatusBadRequest)
 			return
 		}
 
@@ -488,6 +494,9 @@ func NewRoutes(upstream *url.URL, label string, extractLabeler ExtractLabeler, o
 	}
 
 	r.mux = mux
+	if opt.httpTimeout > 0 {
+		r.mux = http.TimeoutHandler(mux, opt.httpTimeout, "")
+	}
 	r.modifiers = map[string]func(*http.Response) error{
 		"/api/v1/alerts": modifyAPIResponse(r.filterAlerts),
 	}
@@ -559,6 +568,7 @@ func (r *routes) errorHandler(rw http.ResponseWriter, req *http.Request, err err
 
 	if errors.Is(err, errModifyResponseFailed) {
 		rw.WriteHeader(http.StatusBadRequest)
+		return
 	}
 
 	rw.WriteHeader(http.StatusBadGateway)
@@ -577,7 +587,7 @@ func enforceMethods(h http.HandlerFunc, methods ...string) http.HandlerFunc {
 func (r *routes) errorIfRegexpMatch(next http.HandlerFunc) http.HandlerFunc {
 	return func(w http.ResponseWriter, req *http.Request) {
 		if r.regexMatch {
-			prometheusAPIError(w, "support for regex match not implemented", http.StatusNotImplemented)
+			prometheusAPIError(w, req, "support for regex match not implemented", http.StatusNotImplemented)
 			return
 		}
 
@@ -595,10 +605,10 @@ const keyLabel ctxKey = iota
 func MustLabelValues(ctx context.Context) []string {
 	labels, ok := ctx.Value(keyLabel).([]string)
 	if !ok {
-		panic(fmt.Sprintf("can't find the %q value in the context", keyLabel))
+		panic("can't find the keyLabel value in the context")
 	}
 	if len(labels) == 0 {
-		panic(fmt.Sprintf("empty %q value in the context", keyLabel))
+		panic("empty keyLabel value in the context")
 	}
 
 	sort.Strings(labels)
@@ -636,7 +646,7 @@ func (r *routes) passthrough(w http.ResponseWriter, req *http.Request) {
 func (r *routes) query(w http.ResponseWriter, req *http.Request) {
 	matcher, err := r.newLabelMatcher(MustLabelValues(req.Context())...)
 	if err != nil {
-		prometheusAPIError(w, err.Error(), http.StatusBadRequest)
+		prometheusAPIError(w, req, err.Error(), http.StatusBadRequest)
 		return
 	}
 
@@ -651,11 +661,11 @@ func (r *routes) query(w http.ResponseWriter, req *http.Request) {
 	if err != nil {
 		switch {
 		case errors.Is(err, ErrIllegalLabelMatcher):
-			prometheusAPIError(w, err.Error(), http.StatusBadRequest)
+			prometheusAPIError(w, req, err.Error(), http.StatusBadRequest)
 		case errors.Is(err, ErrQueryParse):
-			prometheusAPIError(w, err.Error(), http.StatusBadRequest)
+			prometheusAPIError(w, req, err.Error(), http.StatusBadRequest)
 		case errors.Is(err, ErrEnforceLabel):
-			prometheusAPIError(w, err.Error(), http.StatusInternalServerError)
+			prometheusAPIError(w, req, err.Error(), http.StatusInternalServerError)
 		}
 
 		return
@@ -666,17 +676,18 @@ func (r *routes) query(w http.ResponseWriter, req *http.Request) {
 	// Enforce the query in the POST body if needed.
 	if req.Method == http.MethodPost {
 		if err := req.ParseForm(); err != nil {
-			prometheusAPIError(w, err.Error(), http.StatusBadRequest)
+			prometheusAPIError(w, req, err.Error(), http.StatusBadRequest)
+			return
 		}
 		q, found2, err = enforceQueryValues(e, req.PostForm)
 		if err != nil {
 			switch {
 			case errors.Is(err, ErrIllegalLabelMatcher):
-				prometheusAPIError(w, err.Error(), http.StatusBadRequest)
+				prometheusAPIError(w, req, err.Error(), http.StatusBadRequest)
 			case errors.Is(err, ErrQueryParse):
-				prometheusAPIError(w, err.Error(), http.StatusBadRequest)
+				prometheusAPIError(w, req, err.Error(), http.StatusBadRequest)
 			case errors.Is(err, ErrEnforceLabel):
-				prometheusAPIError(w, err.Error(), http.StatusInternalServerError)
+				prometheusAPIError(w, req, err.Error(), http.StatusInternalServerError)
 			}
 
 			return
@@ -753,30 +764,48 @@ func (r *routes) newLabelMatcher(vals ...string) (*labels.Matcher, error) {
 func (r *routes) matcher(w http.ResponseWriter, req *http.Request) {
 	matcher, err := r.newLabelMatcher(MustLabelValues(req.Context())...)
 	if err != nil {
-		prometheusAPIError(w, err.Error(), http.StatusBadRequest)
+		prometheusAPIError(w, req, err.Error(), http.StatusBadRequest)
 		return
 	}
 
+	// The `match[]` parameters can come in the URL query string and/or in the
+	// POST body. Enforce the label in each place where matchers are present and
+	// only inject a bare matcher when none was provided at all, otherwise the
+	// injected matcher would be sent along with the (enforced) one from the
+	// body and widen the result.
 	q := req.URL.Query()
-	if err := r.injectMatcher(q, matcher); err != nil {
-		prometheusAPIError(w, err.Error(), http.StatusBadRequest)
-		return
-	}
+	hasURLMatchers := len(q[matchersParam]) > 0
 
-	req.URL.RawQuery = q.Encode()
+	var (
+		bodyQ           url.Values
+		hasBodyMatchers bool
+	)
 	if req.Method == http.MethodPost {
 		if err := req.ParseForm(); err != nil {
+			prometheusAPIError(w, req, err.Error(), http.StatusBadRequest)
 			return
 		}
+		bodyQ = req.PostForm
+		hasBodyMatchers = len(bodyQ[matchersParam]) > 0
+	}
 
-		q = req.PostForm
+	if hasURLMatchers || !hasBodyMatchers {
 		if err := r.injectMatcher(q, matcher); err != nil {
+			prometheusAPIError(w, req, err.Error(), http.StatusBadRequest)
+			return
+		}
+		req.URL.RawQuery = q.Encode()
+	}
+
+	if req.Method == http.MethodPost && (hasBodyMatchers || !hasURLMatchers) {
+		if err := r.injectMatcher(bodyQ, matcher); err != nil {
+			prometheusAPIError(w, req, err.Error(), http.StatusBadRequest)
 			return
 		}
 
 		// We are replacing request body, close previous one (ParseForm ensures it is read fully and not nil).
 		_ = req.Body.Close()
-		newBody := q.Encode()
+		newBody := bodyQ.Encode()
 		req.Body = io.NopCloser(strings.NewReader(newBody))
 		req.ContentLength = int64(len(newBody))
 	}
