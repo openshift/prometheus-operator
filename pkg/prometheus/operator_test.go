@@ -388,6 +388,279 @@ func TestValidateRemoteWriteConfig(t *testing.T) {
 			},
 			expectErr: true,
 		},
+		{
+			name: "with_valid_writeRelabelConfigs",
+			spec: monitoringv1.RemoteWriteSpec{
+				URL: monitoringv1.URL("http://example.com"),
+				WriteRelabelConfigs: []monitoringv1.RelabelConfig{
+					{
+						SourceLabels: []monitoringv1.LabelName{"__name__"},
+						Regex:        new("a(b|c)"),
+						TargetLabel:  "job",
+						Action:       "replace",
+					},
+				},
+			},
+		},
+		{
+			name: "with_invalid_writeRelabelConfigs_regex",
+			spec: monitoringv1.RemoteWriteSpec{
+				URL: monitoringv1.URL("http://example.com"),
+				WriteRelabelConfigs: []monitoringv1.RelabelConfig{
+					{
+						SourceLabels: []monitoringv1.LabelName{"__name__"},
+						Regex:        new("(ab"),
+						TargetLabel:  "job",
+						Action:       "replace",
+					},
+				},
+			},
+			expectErr: true,
+		},
+		{
+			name: "with_custom_headers",
+			spec: monitoringv1.RemoteWriteSpec{
+				URL: monitoringv1.URL("http://example.com"),
+				Headers: map[string]string{
+					"X-Scope-OrgID": "tenant-a",
+				},
+			},
+		},
+		{
+			name: "with_reserved_header",
+			spec: monitoringv1.RemoteWriteSpec{
+				URL: monitoringv1.URL("http://example.com"),
+				Headers: map[string]string{
+					"User-Agent": "custom",
+				},
+			},
+			expectErr: true,
+		},
+		{
+			name: "with_reserved_header_in_lowercase",
+			spec: monitoringv1.RemoteWriteSpec{
+				URL: monitoringv1.URL("http://example.com"),
+				Headers: map[string]string{
+					"x-prometheus-remote-write-version": "2.0.0",
+				},
+			},
+			expectErr: true,
+		},
+		{
+			name: "with_authorization_header",
+			spec: monitoringv1.RemoteWriteSpec{
+				URL: monitoringv1.URL("http://example.com"),
+				Headers: map[string]string{
+					"Authorization": "Bearer xxx",
+				},
+			},
+			expectErr: true,
+		},
+		{
+			name:    "with_writeRelabelConfigs_action_unsupported_version",
+			version: "v2.35.0",
+			spec: monitoringv1.RemoteWriteSpec{
+				URL: monitoringv1.URL("http://example.com"),
+				WriteRelabelConfigs: []monitoringv1.RelabelConfig{
+					{
+						SourceLabels: []monitoringv1.LabelName{"__name__"},
+						TargetLabel:  "job",
+						Action:       "lowercase",
+					},
+				},
+			},
+			expectErr: true,
+		},
+		{
+			name: "with_empty_queueConfig_minBackoff",
+			spec: monitoringv1.RemoteWriteSpec{
+				URL: monitoringv1.URL("http://example.com"),
+				QueueConfig: &monitoringv1.QueueConfig{
+					MinBackoff: new(monitoringv1.Duration("")),
+					MaxBackoff: new(monitoringv1.Duration("5s")),
+				},
+			},
+			expectErr: true,
+		},
+		{
+			name: "with_empty_queueConfig_maxBackoff",
+			spec: monitoringv1.RemoteWriteSpec{
+				URL: monitoringv1.URL("http://example.com"),
+				QueueConfig: &monitoringv1.QueueConfig{
+					MinBackoff: new(monitoringv1.Duration("30ms")),
+					MaxBackoff: new(monitoringv1.Duration("")),
+				},
+			},
+			expectErr: true,
+		},
+		{
+			name: "with_queueConfig_maxBackoff_less_than_minBackoff",
+			spec: monitoringv1.RemoteWriteSpec{
+				URL: monitoringv1.URL("http://example.com"),
+				QueueConfig: &monitoringv1.QueueConfig{
+					MinBackoff: new(monitoringv1.Duration("1s")),
+					MaxBackoff: new(monitoringv1.Duration("500ms")),
+				},
+			},
+			expectErr: true,
+		},
+		{
+			name: "with_queueConfig_minBackoff_only",
+			spec: monitoringv1.RemoteWriteSpec{
+				URL: monitoringv1.URL("http://example.com"),
+				QueueConfig: &monitoringv1.QueueConfig{
+					MinBackoff: new(monitoringv1.Duration("1s")),
+				},
+			},
+		},
+		{
+			name: "with_queueConfig_minBackoff_only_greater_than_default_maxBackoff",
+			spec: monitoringv1.RemoteWriteSpec{
+				URL: monitoringv1.URL("http://example.com"),
+				QueueConfig: &monitoringv1.QueueConfig{
+					MinBackoff: new(monitoringv1.Duration("10s")),
+				},
+			},
+			expectErr: true,
+		},
+		{
+			name: "with_queueConfig_maxBackoff_only_less_than_default_minBackoff",
+			spec: monitoringv1.RemoteWriteSpec{
+				URL: monitoringv1.URL("http://example.com"),
+				QueueConfig: &monitoringv1.QueueConfig{
+					MaxBackoff: new(monitoringv1.Duration("10ms")),
+				},
+			},
+			expectErr: true,
+		},
+		{
+			name: "with_metadataConfig_send_enabled_and_default_values",
+			spec: monitoringv1.RemoteWriteSpec{
+				URL: monitoringv1.URL("http://example.com"),
+				MetadataConfig: &monitoringv1.MetadataConfig{
+					Send: true,
+				},
+			},
+		},
+		{
+			name: "with_valid_metadataConfig",
+			spec: monitoringv1.RemoteWriteSpec{
+				URL: monitoringv1.URL("http://example.com"),
+				MetadataConfig: &monitoringv1.MetadataConfig{
+					Send:         true,
+					SendInterval: "1m",
+				},
+			},
+		},
+		{
+			name: "with_metadataConfig_zero_sendInterval",
+			spec: monitoringv1.RemoteWriteSpec{
+				URL: monitoringv1.URL("http://example.com"),
+				MetadataConfig: &monitoringv1.MetadataConfig{
+					Send:         true,
+					SendInterval: "0s",
+				},
+			},
+			expectErr: true,
+		},
+		{
+			name: "with_metadataConfig_zero_sendInterval_and_send_disabled",
+			spec: monitoringv1.RemoteWriteSpec{
+				URL: monitoringv1.URL("http://example.com"),
+				MetadataConfig: &monitoringv1.MetadataConfig{
+					SendInterval: "0s",
+				},
+			},
+		},
+		{
+			name: "with_metadataConfig_zero_sendInterval_and_remote_write_v2",
+			spec: monitoringv1.RemoteWriteSpec{
+				URL:            monitoringv1.URL("http://example.com"),
+				MessageVersion: new(monitoringv1.RemoteWriteMessageVersion2_0),
+				MetadataConfig: &monitoringv1.MetadataConfig{
+					Send:         true,
+					SendInterval: "0s",
+				},
+			},
+		},
+		{
+			name:    "with_GoogleIAM_unsupported_version",
+			version: "v2.54.0",
+			spec: monitoringv1.RemoteWriteSpec{
+				GoogleIAM: &monitoringv1.GoogleIAM{},
+			},
+			expectErr: true,
+		},
+		{
+			name:    "with_GoogleIAM_minimum_version",
+			version: "v2.55.0",
+			spec: monitoringv1.RemoteWriteSpec{
+				GoogleIAM: &monitoringv1.GoogleIAM{},
+			},
+		},
+		{
+			name: "with_GoogleIAM",
+			spec: monitoringv1.RemoteWriteSpec{
+				GoogleIAM: &monitoringv1.GoogleIAM{},
+			},
+		},
+		{
+			name: "with_GoogleIAM_and_credentials",
+			spec: monitoringv1.RemoteWriteSpec{
+				GoogleIAM: &monitoringv1.GoogleIAM{
+					Credentials: &corev1.SecretKeySelector{
+						LocalObjectReference: corev1.LocalObjectReference{
+							Name: "gcp-sa",
+						},
+						Key: "key.json",
+					},
+				},
+			},
+		},
+		{
+			name: "with_GoogleIAM_and_BasicAuth",
+			spec: monitoringv1.RemoteWriteSpec{
+				GoogleIAM: &monitoringv1.GoogleIAM{},
+				BasicAuth: &monitoringv1.BasicAuth{},
+			},
+			expectErr: true,
+		},
+		{
+			name: "with_GoogleIAM_and_OAuth2",
+			spec: monitoringv1.RemoteWriteSpec{
+				GoogleIAM: &monitoringv1.GoogleIAM{},
+				OAuth2:    &monitoringv1.OAuth2{},
+			},
+			expectErr: true,
+		},
+		{
+			name: "with_GoogleIAM_and_Authorization",
+			spec: monitoringv1.RemoteWriteSpec{
+				GoogleIAM:     &monitoringv1.GoogleIAM{},
+				Authorization: &monitoringv1.Authorization{},
+			},
+			expectErr: true,
+		},
+		{
+			name: "with_GoogleIAM_and_SigV4",
+			spec: monitoringv1.RemoteWriteSpec{
+				GoogleIAM: &monitoringv1.GoogleIAM{},
+				Sigv4:     &monitoringv1.Sigv4{},
+			},
+			expectErr: true,
+		},
+		{
+			name: "with_GoogleIAM_and_AzureAD",
+			spec: monitoringv1.RemoteWriteSpec{
+				GoogleIAM: &monitoringv1.GoogleIAM{},
+				AzureAD: &monitoringv1.AzureAD{
+					ManagedIdentity: &monitoringv1.ManagedIdentity{
+						ClientID: new("client-id"),
+					},
+				},
+			},
+			expectErr: true,
+		},
 	}
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {
@@ -442,7 +715,9 @@ func (rcg *fakeReconciledConditionGetter) GetCondition(_ string, n int64) monito
 
 type fakeDeletionChecker struct{}
 
-func (dc *fakeDeletionChecker) DeletionInProgress(_ metav1.Object) bool { return false }
+func (dc *fakeDeletionChecker) DeletionInProgress(o metav1.Object) bool {
+	return o.GetDeletionTimestamp() != nil
+}
 
 func fakeStatefulSet(name string) appsv1.StatefulSet {
 	return appsv1.StatefulSet{
@@ -653,6 +928,120 @@ func TestStatefulSetReporterProcess(t *testing.T) {
 						ShardID: "0",
 					},
 				},
+			},
+		},
+		{
+			// The StatefulSet left over from a deleted Prometheus with the same
+			// name is still terminating (e.g. held by a finalizer) while its pod
+			// is still ready.
+			name: "prometheus with (replicas=1,shards=1) and a terminating statefulset",
+			p: monitoringv1.Prometheus{
+				ObjectMeta: metav1.ObjectMeta{
+					Name:       "test",
+					Namespace:  "ns",
+					Generation: 42,
+				},
+				Spec: monitoringv1.PrometheusSpec{},
+			},
+			ssets: []appsv1.StatefulSet{
+				func() appsv1.StatefulSet {
+					sset := fakeStatefulSet("prometheus-test")
+					sset.DeletionTimestamp = &metav1.Time{Time: time.Now()}
+					return sset
+				}(),
+			},
+			pods: []corev1.Pod{
+				fakeReadyPod("prometheus-test", 0, true),
+			},
+			exp: &monitoringv1.PrometheusStatus{
+				Conditions: []monitoringv1.Condition{
+					{
+						Type:               monitoringv1.Available,
+						Status:             monitoringv1.ConditionFalse,
+						Reason:             "StatefulSetDeletionInProgress",
+						ObservedGeneration: 42,
+					},
+					{
+						Type:               monitoringv1.Reconciled,
+						Status:             monitoringv1.ConditionTrue,
+						ObservedGeneration: 42,
+					},
+				},
+				ShardStatuses: []monitoringv1.ShardStatus{
+					{
+						ShardID: "0",
+					},
+				},
+			},
+		},
+		{
+			name: "prometheus with (replicas=2,shards=3) with healthy, degraded and terminating statefulsets",
+			p: monitoringv1.Prometheus{
+				ObjectMeta: metav1.ObjectMeta{
+					Name:       "test",
+					Namespace:  "ns",
+					Generation: 42,
+				},
+				Spec: monitoringv1.PrometheusSpec{
+					CommonPrometheusFields: monitoringv1.CommonPrometheusFields{
+						Replicas: new(int32(2)),
+						Shards:   new(int32(3)),
+					},
+				},
+			},
+			ssets: []appsv1.StatefulSet{
+				fakeStatefulSet("prometheus-test"),
+				fakeStatefulSet("prometheus-test-shard-1"),
+				func() appsv1.StatefulSet {
+					sset := fakeStatefulSet("prometheus-test-shard-2")
+					sset.DeletionTimestamp = &metav1.Time{Time: time.Now()}
+					return sset
+				}(),
+			},
+			pods: []corev1.Pod{
+				fakeReadyPod("prometheus-test", 0, true),
+				fakeReadyPod("prometheus-test", 1, true),
+				fakeReadyPod("prometheus-test-shard-1", 0, true),
+				fakeReadyPod("prometheus-test-shard-1", 1, false),
+				fakeReadyPod("prometheus-test-shard-2", 0, true),
+				fakeReadyPod("prometheus-test-shard-2", 1, true),
+			},
+			exp: &monitoringv1.PrometheusStatus{
+				Conditions: []monitoringv1.Condition{
+					{
+						Type:               monitoringv1.Available,
+						Status:             monitoringv1.ConditionFalse,
+						Reason:             "SomePodsNotReadyAndStatefulSetDeletionInProgress",
+						ObservedGeneration: 42,
+					},
+					{
+						Type:               monitoringv1.Reconciled,
+						Status:             monitoringv1.ConditionTrue,
+						ObservedGeneration: 42,
+					},
+				},
+				ShardStatuses: []monitoringv1.ShardStatus{
+					{
+						ShardID:           "0",
+						Replicas:          2,
+						UpdatedReplicas:   2,
+						AvailableReplicas: 2,
+					},
+					{
+						ShardID:             "1",
+						Replicas:            2,
+						UpdatedReplicas:     2,
+						AvailableReplicas:   1,
+						UnavailableReplicas: 1,
+					},
+					{
+						ShardID: "2",
+					},
+				},
+				Replicas:            4,
+				UpdatedReplicas:     4,
+				AvailableReplicas:   3,
+				UnavailableReplicas: 1,
 			},
 		},
 		{

@@ -882,6 +882,34 @@ process incoming alerts.</p>
 </tr>
 <tr>
 <td>
+<code>alertmanagerConfigFileSystemMode</code><br/>
+<em>
+<a href="#monitoring.coreos.com/v1.AlertmanagerConfigFileSystemMode">
+AlertmanagerConfigFileSystemMode
+</a>
+</em>
+</td>
+<td>
+<em>(Optional)</em>
+<p>alertmanagerConfigFileSystemMode defines how the operator handles
+AlertmanagerConfig resources which have references to the Alertmanager
+container&rsquo;s filesystem (as opposed to secret key references). Users
+controlling the receiver&rsquo;s service may create an AlertmanagerConfig
+resource with a reference to a container&rsquo;s file (for instance using
+<code>botTokenFile</code> for the Telegram receiver) and exfiltrate sensitive
+content from files located in the Alertmanager container.</p>
+<p>Supported values are:
+- &ldquo;DenyAll&rdquo; denies any AlertmanagerConfig resource referencing files from the container&rsquo;s filesystem, non-compliant resources are rejected.
+- &ldquo;FromAlertmanagerConfigMatcherStrategy&rdquo; uses the <code>alertmanagerConfigNamespaceSelector</code> field to make a decision
+- When <code>alertmanagerConfigNamespaceSelector</code> is &ldquo;None&rdquo;, it is equivalent to &ldquo;AllowAll&rdquo;
+- When <code>alertmanagerConfigNamespaceSelector</code> is &ldquo;OnNamespaceExceptForAlertmanagerNamespace&rdquo;, it is equivalent to &ldquo;AllowAll&rdquo; for the AlertmanagerConfig resources located in the Alertmanager&rsquo;s namespace and &ldquo;DenyAll&rdquo; for all other resources.
+- When <code>alertmanagerConfigNamespaceSelector</code> is &ldquo;OnNamespace&rdquo;, it is equivalent to &ldquo;AllowAll&rdquo; for the main AlertmanagerConfig resource (defined in <code>.spec.alertmanagerConfig.name</code>) and &ldquo;DenyAll&rdquo; for all other resources.
+- &ldquo;AllowAll&rdquo; allows any AlertmanagerConfig resource to reference files from the container&rsquo;s filesystem (use with caution).</p>
+<p>By default, the operator uses the &ldquo;FromAlertmanagerConfigMatcherStrategy&rdquo; mode.</p>
+</td>
+</tr>
+<tr>
+<td>
 <code>minReadySeconds</code><br/>
 <em>
 int32
@@ -958,6 +986,22 @@ AlertmanagerLimitsSpec
 <td>
 <em>(Optional)</em>
 <p>limits defines the limits command line flags when starting Alertmanager.</p>
+</td>
+</tr>
+<tr>
+<td>
+<code>autoGomemlimit</code><br/>
+<em>
+<a href="#monitoring.coreos.com/v1.AutoGomemlimitSpec">
+AutoGomemlimitSpec
+</a>
+</em>
+</td>
+<td>
+<em>(Optional)</em>
+<p>autoGomemlimit defines the automatic GOMEMLIMIT command line flags when
+starting Alertmanager.</p>
+<p>It requires Alertmanager &gt;= v0.35.0.</p>
 </td>
 </tr>
 <tr>
@@ -1304,6 +1348,21 @@ ScrapeProtocol
 <em>(Optional)</em>
 <p>fallbackScrapeProtocol defines the protocol to use if a scrape returns blank, unparseable, or otherwise invalid Content-Type.</p>
 <p>It requires Prometheus &gt;= v3.0.0.</p>
+</td>
+</tr>
+<tr>
+<td>
+<code>extraScrapeMetrics</code><br/>
+<em>
+bool
+</em>
+</td>
+<td>
+<em>(Optional)</em>
+<p>extraScrapeMetrics defines whether to store additional time series for each scrape:
+<code>scrape_timeout_seconds</code>, <code>scrape_sample_limit</code> and <code>scrape_body_size_bytes</code>.
+These metrics help monitor how close targets are to their configured limits.</p>
+<p>It requires Prometheus &gt;= v3.10.0.</p>
 </td>
 </tr>
 <tr>
@@ -1728,6 +1787,21 @@ ScrapeProtocol
 <em>(Optional)</em>
 <p>fallbackScrapeProtocol defines the protocol to use if a scrape returns blank, unparseable, or otherwise invalid Content-Type.</p>
 <p>It requires Prometheus &gt;= v3.0.0.</p>
+</td>
+</tr>
+<tr>
+<td>
+<code>extraScrapeMetrics</code><br/>
+<em>
+bool
+</em>
+</td>
+<td>
+<em>(Optional)</em>
+<p>extraScrapeMetrics defines whether to store additional time series for each scrape:
+<code>scrape_timeout_seconds</code>, <code>scrape_sample_limit</code> and <code>scrape_body_size_bytes</code>.
+These metrics help monitor how close targets are to their configured limits.</p>
+<p>It requires Prometheus &gt;= v3.10.0.</p>
 </td>
 </tr>
 <tr>
@@ -3397,6 +3471,21 @@ bool
 </tr>
 <tr>
 <td>
+<code>extraScrapeMetrics</code><br/>
+<em>
+bool
+</em>
+</td>
+<td>
+<em>(Optional)</em>
+<p>extraScrapeMetrics defines whether to store additional time series for each scrape:
+<code>scrape_timeout_seconds</code>, <code>scrape_sample_limit</code> and <code>scrape_body_size_bytes</code>.
+These metrics help monitor how close targets are to their configured limits.</p>
+<p>It requires Prometheus &gt;= v2.32.0.</p>
+</td>
+</tr>
+<tr>
+<td>
 <code>minReadySeconds</code><br/>
 <em>
 int32
@@ -3969,6 +4058,26 @@ namespace only.</p>
 </tr>
 <tr>
 <td>
+<code>ruleConfigMapsMinimumCount</code><br/>
+<em>
+int32
+</em>
+</td>
+<td>
+<em>(Optional)</em>
+<p>ruleConfigMapsMinimumCount defines the minimum number of rule ConfigMap volumes
+mounted in each Prometheus Pod. Unused volumes reference ConfigMaps that do
+not exist and are mounted with optional: true.
+Reserving volumes avoids a Pod rollout when the number of generated rule
+ConfigMaps changes within this minimum. ConfigMaps that are no longer needed
+are still deleted.
+All generated rule ConfigMaps are mounted even if their count exceeds this
+value. Changing the number of mounted volumes triggers a Pod rollout.
+Defaults to 3. Set to 0 to mount only the generated rule ConfigMaps.</p>
+</td>
+</tr>
+<tr>
+<td>
 <code>query</code><br/>
 <em>
 <a href="#monitoring.coreos.com/v1.QuerySpec">
@@ -4298,6 +4407,12 @@ Among other things, it allows to specify:
 * Authentication credentials to use.
 * Target and metric relabeling.</p>
 <p><code>Prometheus</code> and <code>PrometheusAgent</code> objects select <code>ServiceMonitor</code> objects using label and namespace selectors.</p>
+<p>Service targets that aren&rsquo;t backed by Pods (for instance manually managed
+Endpoints or EndpointSlices) can only be scraped when the endpoint selects
+the service port with <code>port</code> instead of <code>targetPort</code> and <code>filterRunning</code> is
+set to <code>false</code>. Manually created Pods have no such restriction.</p>
+<p>For targets that aren&rsquo;t backed by Pods, you can also consider using the
+<code>ScrapeConfig</code> CRD.</p>
 </div>
 <table>
 <thead>
@@ -4504,6 +4619,21 @@ ScrapeProtocol
 <em>(Optional)</em>
 <p>fallbackScrapeProtocol defines the protocol to use if a scrape returns blank, unparseable, or otherwise invalid Content-Type.</p>
 <p>It requires Prometheus &gt;= v3.0.0.</p>
+</td>
+</tr>
+<tr>
+<td>
+<code>extraScrapeMetrics</code><br/>
+<em>
+bool
+</em>
+</td>
+<td>
+<em>(Optional)</em>
+<p>extraScrapeMetrics defines whether to store additional time series for each scrape:
+<code>scrape_timeout_seconds</code>, <code>scrape_sample_limit</code> and <code>scrape_body_size_bytes</code>.
+These metrics help monitor how close targets are to their configured limits.</p>
+<p>It requires Prometheus &gt;= v3.10.0.</p>
 </td>
 </tr>
 <tr>
@@ -6057,6 +6187,39 @@ proxies during CONNECT requests.</p>
 <td></td>
 </tr></tbody>
 </table>
+<h3 id="monitoring.coreos.com/v1.AlertmanagerConfigFileSystemMode">AlertmanagerConfigFileSystemMode
+(<code>string</code> alias)</h3>
+<p>
+(<em>Appears on:</em><a href="#monitoring.coreos.com/v1.AlertmanagerSpec">AlertmanagerSpec</a>)
+</p>
+<div>
+</div>
+<table>
+<thead>
+<tr>
+<th>Value</th>
+<th>Description</th>
+</tr>
+</thead>
+<tbody><tr><td><p>&#34;AllowAll&#34;</p></td>
+<td><p>AllowAllAlertmanagerConfigFileSystemMode (&ldquo;AllowAll&rdquo;) allows any
+AlertmanagerConfig resource to reference files from the Alertmanager
+container&rsquo;s filesystem.</p>
+</td>
+</tr><tr><td><p>&#34;DenyAll&#34;</p></td>
+<td><p>DenyAllAlertmanagerConfigFileSystemMode (&ldquo;DenyAll&rdquo;) denies any
+AlertmanagerConfig resource which references files from the Alertmanager
+container&rsquo;s filesystem.</p>
+</td>
+</tr><tr><td><p>&#34;FromAlertmanagerConfigMatcherStrategy&#34;</p></td>
+<td><p>FromAlertmanagerConfigMatcherStrategyAlertmanagerConfigFileSystemMode
+(&ldquo;FromAlertmanagerConfigMatcherStrategy&rdquo;) uses the
+<code>alertmanagerConfigNamespaceSelector</code> field to make a decision on
+denying/allowing AlertmanagerConfig resources which reference files from
+the Alertmanager container&rsquo;s filesystem.</p>
+</td>
+</tr></tbody>
+</table>
 <h3 id="monitoring.coreos.com/v1.AlertmanagerConfigMatcherStrategy">AlertmanagerConfigMatcherStrategy
 </h3>
 <p>
@@ -7530,6 +7693,34 @@ process incoming alerts.</p>
 </tr>
 <tr>
 <td>
+<code>alertmanagerConfigFileSystemMode</code><br/>
+<em>
+<a href="#monitoring.coreos.com/v1.AlertmanagerConfigFileSystemMode">
+AlertmanagerConfigFileSystemMode
+</a>
+</em>
+</td>
+<td>
+<em>(Optional)</em>
+<p>alertmanagerConfigFileSystemMode defines how the operator handles
+AlertmanagerConfig resources which have references to the Alertmanager
+container&rsquo;s filesystem (as opposed to secret key references). Users
+controlling the receiver&rsquo;s service may create an AlertmanagerConfig
+resource with a reference to a container&rsquo;s file (for instance using
+<code>botTokenFile</code> for the Telegram receiver) and exfiltrate sensitive
+content from files located in the Alertmanager container.</p>
+<p>Supported values are:
+- &ldquo;DenyAll&rdquo; denies any AlertmanagerConfig resource referencing files from the container&rsquo;s filesystem, non-compliant resources are rejected.
+- &ldquo;FromAlertmanagerConfigMatcherStrategy&rdquo; uses the <code>alertmanagerConfigNamespaceSelector</code> field to make a decision
+- When <code>alertmanagerConfigNamespaceSelector</code> is &ldquo;None&rdquo;, it is equivalent to &ldquo;AllowAll&rdquo;
+- When <code>alertmanagerConfigNamespaceSelector</code> is &ldquo;OnNamespaceExceptForAlertmanagerNamespace&rdquo;, it is equivalent to &ldquo;AllowAll&rdquo; for the AlertmanagerConfig resources located in the Alertmanager&rsquo;s namespace and &ldquo;DenyAll&rdquo; for all other resources.
+- When <code>alertmanagerConfigNamespaceSelector</code> is &ldquo;OnNamespace&rdquo;, it is equivalent to &ldquo;AllowAll&rdquo; for the main AlertmanagerConfig resource (defined in <code>.spec.alertmanagerConfig.name</code>) and &ldquo;DenyAll&rdquo; for all other resources.
+- &ldquo;AllowAll&rdquo; allows any AlertmanagerConfig resource to reference files from the container&rsquo;s filesystem (use with caution).</p>
+<p>By default, the operator uses the &ldquo;FromAlertmanagerConfigMatcherStrategy&rdquo; mode.</p>
+</td>
+</tr>
+<tr>
+<td>
 <code>minReadySeconds</code><br/>
 <em>
 int32
@@ -7606,6 +7797,22 @@ AlertmanagerLimitsSpec
 <td>
 <em>(Optional)</em>
 <p>limits defines the limits command line flags when starting Alertmanager.</p>
+</td>
+</tr>
+<tr>
+<td>
+<code>autoGomemlimit</code><br/>
+<em>
+<a href="#monitoring.coreos.com/v1.AutoGomemlimitSpec">
+AutoGomemlimitSpec
+</a>
+</em>
+</td>
+<td>
+<em>(Optional)</em>
+<p>autoGomemlimit defines the automatic GOMEMLIMIT command line flags when
+starting Alertmanager.</p>
+<p>It requires Alertmanager &gt;= v0.35.0.</p>
 </td>
 </tr>
 <tr>
@@ -7899,6 +8106,21 @@ uint32
 <code>--web.timeout</code> flag.</p>
 </td>
 </tr>
+<tr>
+<td>
+<code>corsOrigin</code><br/>
+<em>
+string
+</em>
+</td>
+<td>
+<em>(Optional)</em>
+<p>corsOrigin is a fully anchored regular expression matching the origins
+allowed to call the API from a browser. This corresponds to the
+Alertmanager&rsquo;s <code>--web.cors.origin</code> flag.
+It requires Alertmanager &gt;= v0.34.2.</p>
+</td>
+</tr>
 </tbody>
 </table>
 <h3 id="monitoring.coreos.com/v1.ArbitraryFSAccessThroughSMsConfig">ArbitraryFSAccessThroughSMsConfig
@@ -8070,6 +8292,73 @@ string
 <td>
 <em>(Optional)</em>
 <p>credentialsFile defines the file to read a secret from, mutually exclusive with <code>credentials</code>.</p>
+</td>
+</tr>
+</tbody>
+</table>
+<h3 id="monitoring.coreos.com/v1.AutoGomemlimitSpec">AutoGomemlimitSpec
+</h3>
+<p>
+(<em>Appears on:</em><a href="#monitoring.coreos.com/v1.AlertmanagerSpec">AlertmanagerSpec</a>)
+</p>
+<div>
+<p>AutoGomemlimitSpec defines the automatic GOMEMLIMIT command line flags when starting Alertmanager.
+It requires Alertmanager &gt;= v0.35.0.</p>
+</div>
+<table>
+<thead>
+<tr>
+<th>Field</th>
+<th>Description</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td>
+<code>enabled</code><br/>
+<em>
+bool
+</em>
+</td>
+<td>
+<em>(Optional)</em>
+<p>enabled sets GOMEMLIMIT to match the
+Linux container or system memory limit. This corresponds to the
+Alertmanager&rsquo;s <code>--auto-gomemlimit</code> flag.</p>
+</td>
+</tr>
+<tr>
+<td>
+<code>ratio</code><br/>
+<em>
+<a href="https://pkg.go.dev/k8s.io/apimachinery/pkg/api/resource#Quantity">
+k8s.io/apimachinery/pkg/api/resource.Quantity
+</a>
+</em>
+</td>
+<td>
+<em>(Optional)</em>
+<p>ratio defines the ratio of reserved GOMEMLIMIT memory to the detected
+maximum container or system memory. The value must be greater than 0 and
+less than or equal to 1. This corresponds to the Alertmanager&rsquo;s
+<code>--auto-gomemlimit.ratio</code> flag.</p>
+</td>
+</tr>
+<tr>
+<td>
+<code>refreshInterval</code><br/>
+<em>
+<a href="#monitoring.coreos.com/v1.GoDuration">
+GoDuration
+</a>
+</em>
+</td>
+<td>
+<em>(Optional)</em>
+<p>refreshInterval defines the interval at which to re-detect the container
+or system memory limit and update GOMEMLIMIT accordingly. It is useful
+when the limit can change at runtime, e.g. with a Vertical Pod Autoscaler.
+This corresponds to the Alertmanager&rsquo;s <code>--auto-gomemlimit.refresh-interval</code> flag.</p>
 </td>
 </tr>
 </tbody>
@@ -8418,6 +8707,49 @@ Valid values are &ldquo;Xor&rdquo; and &ldquo;Xor2&rdquo;.</p>
 </td>
 </tr>
 </tbody>
+</table>
+<h3 id="monitoring.coreos.com/v1.ClientAuthType">ClientAuthType
+(<code>string</code> alias)</h3>
+<p>
+(<em>Appears on:</em><a href="#monitoring.coreos.com/v1.WebTLSConfig">WebTLSConfig</a>)
+</p>
+<div>
+<p>Taken from <a href="https://golang.org/pkg/crypto/tls/#ClientAuthType">https://golang.org/pkg/crypto/tls/#ClientAuthType</a>.</p>
+</div>
+<table>
+<thead>
+<tr>
+<th>Value</th>
+<th>Description</th>
+</tr>
+</thead>
+<tbody><tr><td><p>&#34;NoClientCert&#34;</p></td>
+<td><p>NoClientCert indicates that no client certificate should be requested
+during the handshake, and if any certificates are sent they will not
+be verified.</p>
+</td>
+</tr><tr><td><p>&#34;RequestClientCert&#34;</p></td>
+<td><p>RequestClientCert indicates that a client certificate should be requested
+during the handshake, but does not require that the client send any
+certificates.</p>
+</td>
+</tr><tr><td><p>&#34;RequireAndVerifyClientCert&#34;</p></td>
+<td><p>RequireAndVerifyClientCert indicates that a client certificate should be requested
+during the handshake, and that at least one valid certificate is required
+to be sent by the client.</p>
+</td>
+</tr><tr><td><p>&#34;RequireAnyClientCert&#34;</p></td>
+<td><p>RequireAnyClientCert indicates that a client certificate should be requested
+during the handshake, and that at least one certificate is required to be
+sent by the client, but that certificate is not required to be valid.</p>
+</td>
+</tr><tr><td><p>&#34;VerifyClientCertIfGiven&#34;</p></td>
+<td><p>VerifyClientCertIfGiven indicates that a client certificate should be requested
+during the handshake, but does not require that the client sends a
+certificate. If the client does send a certificate it is required to be
+valid.</p>
+</td>
+</tr></tbody>
 </table>
 <h3 id="monitoring.coreos.com/v1.ClusterTLSConfig">ClusterTLSConfig
 </h3>
@@ -9802,6 +10134,21 @@ bool
 </tr>
 <tr>
 <td>
+<code>extraScrapeMetrics</code><br/>
+<em>
+bool
+</em>
+</td>
+<td>
+<em>(Optional)</em>
+<p>extraScrapeMetrics defines whether to store additional time series for each scrape:
+<code>scrape_timeout_seconds</code>, <code>scrape_sample_limit</code> and <code>scrape_body_size_bytes</code>.
+These metrics help monitor how close targets are to their configured limits.</p>
+<p>It requires Prometheus &gt;= v2.32.0.</p>
+</td>
+</tr>
+<tr>
+<td>
 <code>minReadySeconds</code><br/>
 <em>
 int32
@@ -11077,6 +11424,8 @@ k8s.io/apimachinery/pkg/util/intstr.IntOrString
 by the Service.
 If a name, it matches against <code>.spec.containers[].ports[].name</code> of the Pods.
 If a number, it matches against <code>.spec.containers[].ports[].containerPort</code> of the Pods.</p>
+<p>Because it relies on Pod metadata, endpoints which aren&rsquo;t backed by Pods
+are never scraped when <code>targetPort</code> is used.</p>
 </td>
 </tr>
 <tr>
@@ -11947,6 +12296,36 @@ URL
 <p>It requires Alertmanager &gt;= v0.24.0.</p>
 </td>
 </tr>
+<tr>
+<td>
+<code>botToken</code><br/>
+<em>
+<a href="https://kubernetes.io/docs/reference/generated/kubernetes-api/v1.31/#secretkeyselector-v1-core">
+Kubernetes core/v1.SecretKeySelector
+</a>
+</em>
+</td>
+<td>
+<em>(Optional)</em>
+<p>botToken represents the bot token configuration for Telegram.
+It is mutually exclusive with <code>botTokenFile</code>.
+It requires Alertmanager &gt;= v0.31.0.</p>
+</td>
+</tr>
+<tr>
+<td>
+<code>botTokenFile</code><br/>
+<em>
+string
+</em>
+</td>
+<td>
+<em>(Optional)</em>
+<p>botTokenFile defines the file to read the Telegram bot token from.
+It is mutually exclusive with <code>botToken</code>.
+It requires Alertmanager &gt;= v0.31.0.</p>
+</td>
+</tr>
 </tbody>
 </table>
 <h3 id="monitoring.coreos.com/v1.GlobalVictorOpsConfig">GlobalVictorOpsConfig
@@ -12090,13 +12469,50 @@ URL
 <h3 id="monitoring.coreos.com/v1.GoDuration">GoDuration
 (<code>string</code> alias)</h3>
 <p>
-(<em>Appears on:</em><a href="#monitoring.coreos.com/v1.AlertmanagerSpec">AlertmanagerSpec</a>)
+(<em>Appears on:</em><a href="#monitoring.coreos.com/v1.AlertmanagerSpec">AlertmanagerSpec</a>, <a href="#monitoring.coreos.com/v1.AutoGomemlimitSpec">AutoGomemlimitSpec</a>)
 </p>
 <div>
 <p>GoDuration is a valid time duration that can be parsed by Go&rsquo;s time.ParseDuration() function.
 Supported units: h, m, s, ms
 Examples: <code>45ms</code>, <code>30s</code>, <code>1m</code>, <code>1h20m15s</code></p>
 </div>
+<h3 id="monitoring.coreos.com/v1.GoogleIAM">GoogleIAM
+</h3>
+<p>
+(<em>Appears on:</em><a href="#monitoring.coreos.com/v1.RemoteWriteSpec">RemoteWriteSpec</a>)
+</p>
+<div>
+<p>GoogleIAM defines Google Cloud IAM authentication for remote write.</p>
+</div>
+<table>
+<thead>
+<tr>
+<th>Field</th>
+<th>Description</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td>
+<code>credentials</code><br/>
+<em>
+<a href="https://kubernetes.io/docs/reference/generated/kubernetes-api/v1.31/#secretkeyselector-v1-core">
+Kubernetes core/v1.SecretKeySelector
+</a>
+</em>
+</td>
+<td>
+<em>(Optional)</em>
+<p>credentials defines a key of a Secret in the namespace that contains the
+Google Cloud service account credentials JSON with monitoring write
+permissions.</p>
+<p>If omitted, Prometheus uses Application Default Credentials (for example,
+Workload Identity Federation or the GOOGLE_APPLICATION_CREDENTIALS
+environment variable).</p>
+</td>
+</tr>
+</tbody>
+</table>
 <h3 id="monitoring.coreos.com/v1.HTTPConfig">HTTPConfig
 </h3>
 <p>
@@ -12904,7 +13320,7 @@ string
 <h3 id="monitoring.coreos.com/v1.LabelName">LabelName
 (<code>string</code> alias)</h3>
 <p>
-(<em>Appears on:</em><a href="#monitoring.coreos.com/v1.RelabelConfig">RelabelConfig</a>)
+(<em>Appears on:</em><a href="#monitoring.coreos.com/v1.QueueConfig">QueueConfig</a>, <a href="#monitoring.coreos.com/v1.RelabelConfig">RelabelConfig</a>)
 </p>
 <div>
 <p>LabelName is a valid Prometheus label name.
@@ -14268,6 +14684,21 @@ ScrapeProtocol
 </tr>
 <tr>
 <td>
+<code>extraScrapeMetrics</code><br/>
+<em>
+bool
+</em>
+</td>
+<td>
+<em>(Optional)</em>
+<p>extraScrapeMetrics defines whether to store additional time series for each scrape:
+<code>scrape_timeout_seconds</code>, <code>scrape_sample_limit</code> and <code>scrape_body_size_bytes</code>.
+These metrics help monitor how close targets are to their configured limits.</p>
+<p>It requires Prometheus &gt;= v3.10.0.</p>
+</td>
+</tr>
+<tr>
+<td>
 <code>labelLimit</code><br/>
 <em>
 int64
@@ -14660,6 +15091,21 @@ ScrapeProtocol
 <em>(Optional)</em>
 <p>fallbackScrapeProtocol defines the protocol to use if a scrape returns blank, unparseable, or otherwise invalid Content-Type.</p>
 <p>It requires Prometheus &gt;= v3.0.0.</p>
+</td>
+</tr>
+<tr>
+<td>
+<code>extraScrapeMetrics</code><br/>
+<em>
+bool
+</em>
+</td>
+<td>
+<em>(Optional)</em>
+<p>extraScrapeMetrics defines whether to store additional time series for each scrape:
+<code>scrape_timeout_seconds</code>, <code>scrape_sample_limit</code> and <code>scrape_body_size_bytes</code>.
+These metrics help monitor how close targets are to their configured limits.</p>
+<p>It requires Prometheus &gt;= v3.10.0.</p>
 </td>
 </tr>
 <tr>
@@ -16628,6 +17074,21 @@ bool
 </tr>
 <tr>
 <td>
+<code>extraScrapeMetrics</code><br/>
+<em>
+bool
+</em>
+</td>
+<td>
+<em>(Optional)</em>
+<p>extraScrapeMetrics defines whether to store additional time series for each scrape:
+<code>scrape_timeout_seconds</code>, <code>scrape_sample_limit</code> and <code>scrape_body_size_bytes</code>.
+These metrics help monitor how close targets are to their configured limits.</p>
+<p>It requires Prometheus &gt;= v2.32.0.</p>
+</td>
+</tr>
+<tr>
+<td>
 <code>minReadySeconds</code><br/>
 <em>
 int32
@@ -17196,6 +17657,26 @@ Kubernetes meta/v1.LabelSelector
 <p>ruleNamespaceSelector defines the namespaces to match for PrometheusRule discovery. An empty label selector
 matches all namespaces. A null label selector matches the current
 namespace only.</p>
+</td>
+</tr>
+<tr>
+<td>
+<code>ruleConfigMapsMinimumCount</code><br/>
+<em>
+int32
+</em>
+</td>
+<td>
+<em>(Optional)</em>
+<p>ruleConfigMapsMinimumCount defines the minimum number of rule ConfigMap volumes
+mounted in each Prometheus Pod. Unused volumes reference ConfigMaps that do
+not exist and are mounted with optional: true.
+Reserving volumes avoids a Pod rollout when the number of generated rule
+ConfigMaps changes within this minimum. ConfigMaps that are no longer needed
+are still deleted.
+All generated rule ConfigMaps are mounted even if their count exceeds this
+value. Changing the number of mounted volumes triggers a Pod rollout.
+Defaults to 3. Set to 0 to mount only the generated rule ConfigMaps.</p>
 </td>
 </tr>
 <tr>
@@ -17792,6 +18273,7 @@ int
 <td>
 <em>(Optional)</em>
 <p>minShards defines the minimum number of shards, i.e. amount of concurrency.</p>
+<p>If unset or zero, the operator assumes 1.</p>
 </td>
 </tr>
 <tr>
@@ -17804,6 +18286,7 @@ int
 <td>
 <em>(Optional)</em>
 <p>maxShards defines the maximum number of shards, i.e. amount of concurrency.</p>
+<p>If unset or zero, the operator assumes 50.</p>
 </td>
 </tr>
 <tr>
@@ -17856,6 +18339,7 @@ Duration
 <td>
 <em>(Optional)</em>
 <p>minBackoff defines the initial retry delay. Gets doubled for every retry.</p>
+<p>If unset, the operator assumes 30ms.</p>
 </td>
 </tr>
 <tr>
@@ -17870,6 +18354,7 @@ Duration
 <td>
 <em>(Optional)</em>
 <p>maxBackoff defines the maximum retry delay.</p>
+<p>If unset, the operator assumes 5s.</p>
 </td>
 </tr>
 <tr>
@@ -17899,6 +18384,24 @@ Duration
 <em>(Optional)</em>
 <p>sampleAgeLimit drops samples older than the limit.
 It requires Prometheus &gt;= v2.50.0 or Thanos &gt;= v0.32.0.</p>
+</td>
+</tr>
+<tr>
+<td>
+<code>shardByLabels</code><br/>
+<em>
+<a href="#monitoring.coreos.com/v1.LabelName">
+[]LabelName
+</a>
+</em>
+</td>
+<td>
+<em>(Optional)</em>
+<p>shardByLabels defines an optional list of label names used to assign
+series to shards instead of hashing by internal series reference ID.
+Series sharing the same values for these labels are grouped together,
+improving batch locality and Remote Write 2.0 symbol-table deduplication.</p>
+<p>It requires Prometheus &gt;= v3.17.0. Currently not supported by Thanos.</p>
 </td>
 </tr>
 </tbody>
@@ -18336,6 +18839,31 @@ bool
 </td>
 </tr></tbody>
 </table>
+<h3 id="monitoring.coreos.com/v1.RemoteWriteMode">RemoteWriteMode
+(<code>string</code> alias)</h3>
+<p>
+(<em>Appears on:</em><a href="#monitoring.coreos.com/v1.RemoteWriteSpec">RemoteWriteSpec</a>)
+</p>
+<div>
+</div>
+<table>
+<thead>
+<tr>
+<th>Value</th>
+<th>Description</th>
+</tr>
+</thead>
+<tbody><tr><td><p>&#34;None&#34;</p></td>
+<td><p>RemoteWriteModeNone is the default baseline Remote Write 2.0 mode.</p>
+</td>
+</tr><tr><td><p>&#34;Stateless&#34;</p></td>
+<td><p>RemoteWriteModeStateless enables the stateless Remote Write 2.0 mode.</p>
+</td>
+</tr><tr><td><p>&#34;StatelessST&#34;</p></td>
+<td><p>RemoteWriteModeStatelessST enables the stateless-st Remote Write 2.0 mode.</p>
+</td>
+</tr></tbody>
+</table>
 <h3 id="monitoring.coreos.com/v1.RemoteWriteSpec">RemoteWriteSpec
 </h3>
 <p>
@@ -18400,6 +18928,29 @@ configured to append the metadata of scraped metrics to the WAL.</p>
 <p>Before setting this field, consult with your remote storage provider
 what message version it supports.</p>
 <p>It requires Prometheus &gt;= v2.54.0 or Thanos &gt;= v0.37.0.</p>
+</td>
+</tr>
+<tr>
+<td>
+<code>mode</code><br/>
+<em>
+<a href="#monitoring.coreos.com/v1.RemoteWriteMode">
+RemoteWriteMode
+</a>
+</em>
+</td>
+<td>
+<em>(Optional)</em>
+<p>mode defines the optional Remote Write 2.0 mode to use when writing to the endpoint.</p>
+<p><code>None</code> corresponds to <code>none</code> (default baseline Remote Write 2.0 behavior).
+<code>Stateless</code> corresponds to <code>stateless</code> and requires enabling <code>metadata-wal-records</code>
+or <code>type-and-unit-labels</code> via <code>spec.enableFeatures</code>.
+<code>StatelessST</code> corresponds to <code>stateless-st</code> and additionally requires enabling
+<code>st-storage</code> via <code>spec.enableFeatures</code>.</p>
+<p>Setting <code>Stateless</code> or <code>StatelessST</code> requires <code>messageVersion</code> to be <code>V2.0</code>
+and cannot be combined with <code>sendNativeHistograms: false</code>.</p>
+<p>See <a href="https://prometheus.io/docs/specs/prw/remote_write_spec_2_0/#modes">https://prometheus.io/docs/specs/prw/remote_write_spec_2_0/#modes</a> for details.</p>
+<p>It requires Prometheus &gt;= v3.17.0. Currently not supported by Thanos.</p>
 </td>
 </tr>
 <tr>
@@ -18486,7 +19037,7 @@ OAuth2
 <em>(Optional)</em>
 <p>oauth2 configuration for the URL.</p>
 <p>It requires Prometheus &gt;= v2.27.0 or Thanos &gt;= v0.24.0.</p>
-<p>Cannot be set at the same time as <code>sigv4</code>, <code>authorization</code>, <code>basicAuth</code>, or <code>azureAd</code>.</p>
+<p>Cannot be set at the same time as <code>sigv4</code>, <code>authorization</code>, <code>basicAuth</code>, <code>azureAd</code>, or <code>googleIAM</code>.</p>
 </td>
 </tr>
 <tr>
@@ -18501,7 +19052,7 @@ BasicAuth
 <td>
 <em>(Optional)</em>
 <p>basicAuth configuration for the URL.</p>
-<p>Cannot be set at the same time as <code>sigv4</code>, <code>authorization</code>, <code>oauth2</code>, or <code>azureAd</code>.</p>
+<p>Cannot be set at the same time as <code>sigv4</code>, <code>authorization</code>, <code>oauth2</code>, <code>azureAd</code>, or <code>googleIAM</code>.</p>
 </td>
 </tr>
 <tr>
@@ -18530,7 +19081,7 @@ Authorization
 <em>(Optional)</em>
 <p>authorization section for the URL.</p>
 <p>It requires Prometheus &gt;= v2.26.0 or Thanos &gt;= v0.24.0.</p>
-<p>Cannot be set at the same time as <code>sigv4</code>, <code>basicAuth</code>, <code>oauth2</code>, or <code>azureAd</code>.</p>
+<p>Cannot be set at the same time as <code>sigv4</code>, <code>basicAuth</code>, <code>oauth2</code>, <code>azureAd</code>, or <code>googleIAM</code>.</p>
 </td>
 </tr>
 <tr>
@@ -18546,7 +19097,7 @@ Sigv4
 <em>(Optional)</em>
 <p>sigv4 defines the AWS&rsquo;s Signature Verification 4 for the URL.</p>
 <p>It requires Prometheus &gt;= v2.26.0 or Thanos &gt;= v0.24.0.</p>
-<p>Cannot be set at the same time as <code>authorization</code>, <code>basicAuth</code>, <code>oauth2</code>, or <code>azureAd</code>.</p>
+<p>Cannot be set at the same time as <code>authorization</code>, <code>basicAuth</code>, <code>oauth2</code>, <code>azureAd</code>, or <code>googleIAM</code>.</p>
 </td>
 </tr>
 <tr>
@@ -18562,7 +19113,23 @@ AzureAD
 <em>(Optional)</em>
 <p>azureAd for the URL.</p>
 <p>It requires Prometheus &gt;= v2.45.0 or Thanos &gt;= v0.31.0.</p>
-<p>Cannot be set at the same time as <code>authorization</code>, <code>basicAuth</code>, <code>oauth2</code>, or <code>sigv4</code>.</p>
+<p>Cannot be set at the same time as <code>authorization</code>, <code>basicAuth</code>, <code>oauth2</code>, <code>sigv4</code>, or <code>googleIAM</code>.</p>
+</td>
+</tr>
+<tr>
+<td>
+<code>googleIAM</code><br/>
+<em>
+<a href="#monitoring.coreos.com/v1.GoogleIAM">
+GoogleIAM
+</a>
+</em>
+</td>
+<td>
+<em>(Optional)</em>
+<p>googleIAM defines Google Cloud IAM authentication for the URL.</p>
+<p>It requires Prometheus &gt;= v2.55.0 or Thanos &gt;= v0.37.0.</p>
+<p>Cannot be set at the same time as <code>authorization</code>, <code>basicAuth</code>, <code>oauth2</code>, <code>sigv4</code>, or <code>azureAd</code>.</p>
 </td>
 </tr>
 <tr>
@@ -19761,6 +20328,21 @@ ScrapeProtocol
 </tr>
 <tr>
 <td>
+<code>extraScrapeMetrics</code><br/>
+<em>
+bool
+</em>
+</td>
+<td>
+<em>(Optional)</em>
+<p>extraScrapeMetrics defines whether to store additional time series for each scrape:
+<code>scrape_timeout_seconds</code>, <code>scrape_sample_limit</code> and <code>scrape_body_size_bytes</code>.
+These metrics help monitor how close targets are to their configured limits.</p>
+<p>It requires Prometheus &gt;= v3.10.0.</p>
+</td>
+</tr>
+<tr>
+<td>
 <code>targetLimit</code><br/>
 <em>
 int64
@@ -20270,6 +20852,22 @@ bool
 <em>(Optional)</em>
 <p>useFIPSSTSEndpoint defines the FIPS mode for the AWS STS endpoint.
 It requires Prometheus &gt;= v2.54.0.</p>
+</td>
+</tr>
+<tr>
+<td>
+<code>serviceName</code><br/>
+<em>
+string
+</em>
+</td>
+<td>
+<em>(Optional)</em>
+<p>serviceName defines the name of the AWS service to sign requests for.
+If not specified, the default value is <code>aps</code> for Amazon Managed Service
+for Prometheus (AMP) or <code>s3</code> for S3-compatible remote write.
+It requires Prometheus &gt;= v3.5.0 or Thanos &gt;= v0.40.0.
+It is currently not supported by Alertmanager.</p>
 </td>
 </tr>
 </tbody>
@@ -22986,7 +23584,9 @@ the server.</p>
 <td>
 <code>clientAuthType</code><br/>
 <em>
-string
+<a href="#monitoring.coreos.com/v1.ClientAuthType">
+ClientAuthType
+</a>
 </em>
 </td>
 <td>
@@ -24703,6 +25303,21 @@ bool
 </tr>
 <tr>
 <td>
+<code>extraScrapeMetrics</code><br/>
+<em>
+bool
+</em>
+</td>
+<td>
+<em>(Optional)</em>
+<p>extraScrapeMetrics defines whether to store additional time series for each scrape:
+<code>scrape_timeout_seconds</code>, <code>scrape_sample_limit</code> and <code>scrape_body_size_bytes</code>.
+These metrics help monitor how close targets are to their configured limits.</p>
+<p>It requires Prometheus &gt;= v2.32.0.</p>
+</td>
+</tr>
+<tr>
+<td>
 <code>minReadySeconds</code><br/>
 <em>
 int32
@@ -25598,6 +26213,21 @@ ScrapeProtocol
 <em>(Optional)</em>
 <p>fallbackScrapeProtocol defines the protocol to use if a scrape returns blank, unparseable, or otherwise invalid Content-Type.</p>
 <p>It requires Prometheus &gt;= v3.0.0.</p>
+</td>
+</tr>
+<tr>
+<td>
+<code>extraScrapeMetrics</code><br/>
+<em>
+bool
+</em>
+</td>
+<td>
+<em>(Optional)</em>
+<p>extraScrapeMetrics defines whether to store additional time series for each scrape:
+<code>scrape_timeout_seconds</code>, <code>scrape_sample_limit</code> and <code>scrape_body_size_bytes</code>.
+These metrics help monitor how close targets are to their configured limits.</p>
+<p>It requires Prometheus &gt;= v3.10.0.</p>
 </td>
 </tr>
 <tr>
@@ -29527,7 +30157,7 @@ e.g: <code>metadata.name=foobar</code></p>
 <h3 id="monitoring.coreos.com/v1alpha1.KeyValue">KeyValue
 </h3>
 <p>
-(<em>Appears on:</em><a href="#monitoring.coreos.com/v1alpha1.EmailConfig">EmailConfig</a>, <a href="#monitoring.coreos.com/v1alpha1.OpsGenieConfig">OpsGenieConfig</a>, <a href="#monitoring.coreos.com/v1alpha1.PagerDutyConfig">PagerDutyConfig</a>, <a href="#monitoring.coreos.com/v1alpha1.VictorOpsConfig">VictorOpsConfig</a>)
+(<em>Appears on:</em><a href="#monitoring.coreos.com/v1alpha1.EmailConfig">EmailConfig</a>, <a href="#monitoring.coreos.com/v1alpha1.OpsGenieConfig">OpsGenieConfig</a>, <a href="#monitoring.coreos.com/v1alpha1.PagerDutyConfig">PagerDutyConfig</a>, <a href="#monitoring.coreos.com/v1alpha1.Route">Route</a>, <a href="#monitoring.coreos.com/v1alpha1.VictorOpsConfig">VictorOpsConfig</a>)
 </p>
 <div>
 <p>KeyValue defines a (key, value) tuple.</p>
@@ -33619,6 +34249,21 @@ bool
 </tr>
 <tr>
 <td>
+<code>extraScrapeMetrics</code><br/>
+<em>
+bool
+</em>
+</td>
+<td>
+<em>(Optional)</em>
+<p>extraScrapeMetrics defines whether to store additional time series for each scrape:
+<code>scrape_timeout_seconds</code>, <code>scrape_sample_limit</code> and <code>scrape_body_size_bytes</code>.
+These metrics help monitor how close targets are to their configured limits.</p>
+<p>It requires Prometheus &gt;= v2.32.0.</p>
+</td>
+</tr>
+<tr>
+<td>
 <code>minReadySeconds</code><br/>
 <em>
 int32
@@ -34708,7 +35353,11 @@ string
 <td>
 <em>(Optional)</em>
 <p>msteamsConfigs defines the list of MSTeams configurations.
-It requires Alertmanager &gt;= 0.26.0.</p>
+It requires Alertmanager &gt;= 0.26.0.
+Deprecated: Microsoft is deprecating the creation and usage
+of Microsoft 365 connectors via Microsoft Teams.
+Consider migrating to Flow-based MSTeamsV2.
+<a href="https://devblogs.microsoft.com/microsoft365dev/retirement-of-office-365-connectors-within-microsoft-teams/">https://devblogs.microsoft.com/microsoft365dev/retirement-of-office-365-connectors-within-microsoft-teams/</a></p>
 </td>
 </tr>
 <tr>
@@ -35051,6 +35700,21 @@ These appear as buttons that users can click to trigger responses.</p>
 </tr>
 <tr>
 <td>
+<code>messageText</code><br/>
+<em>
+string
+</em>
+</td>
+<td>
+<em>(Optional)</em>
+<p>messageText is a top-level message text, shown above the attachment
+and used in desktop and push notifications.
+If unset, notifications show only a generic placeholder.
+It requires Alertmanager &gt;= v0.35.0.</p>
+</td>
+</tr>
+<tr>
+<td>
 <code>httpConfig</code><br/>
 <em>
 <a href="#monitoring.coreos.com/v1alpha1.HTTPConfig">
@@ -35279,6 +35943,23 @@ route by the Prometheus operator.</p>
 <td>
 <em>(Optional)</em>
 <p>activeTimeIntervals is a list of MuteTimeInterval names when this route should be active.</p>
+</td>
+</tr>
+<tr>
+<td>
+<code>labels</code><br/>
+<em>
+<a href="#monitoring.coreos.com/v1alpha1.KeyValue">
+[]KeyValue
+</a>
+</em>
+</td>
+<td>
+<em>(Optional)</em>
+<p>labels defines the list of labels that will be attached to the alerts matching this route.
+They can be inherited by child routes and can be overridden by child routes.
+The values support template expressions.</p>
+<p>It requires Alertmanager &gt;= 0.34.0.</p>
 </td>
 </tr>
 </tbody>
@@ -36163,6 +36844,21 @@ ScrapeProtocol
 </tr>
 <tr>
 <td>
+<code>extraScrapeMetrics</code><br/>
+<em>
+bool
+</em>
+</td>
+<td>
+<em>(Optional)</em>
+<p>extraScrapeMetrics defines whether to store additional time series for each scrape:
+<code>scrape_timeout_seconds</code>, <code>scrape_sample_limit</code> and <code>scrape_body_size_bytes</code>.
+These metrics help monitor how close targets are to their configured limits.</p>
+<p>It requires Prometheus &gt;= v3.10.0.</p>
+</td>
+</tr>
+<tr>
+<td>
 <code>honorTimestamps</code><br/>
 <em>
 bool
@@ -37040,6 +37736,21 @@ when alert state changes. Please note that Webhook URLs do not support updates.
 It requires Alertmanager &gt;= v0.32.0.</p>
 </td>
 </tr>
+<tr>
+<td>
+<code>postUpdatesToThread</code><br/>
+<em>
+bool
+</em>
+</td>
+<td>
+<em>(Optional)</em>
+<p>postUpdatesToThread posts subsequent notifications of an alert group as
+replies in the thread of the initial message instead of new channel messages.
+Please note that Webhook URLs do not support threads.
+It requires Alertmanager &gt;= v0.35.0.</p>
+</td>
+</tr>
 </tbody>
 </table>
 <h3 id="monitoring.coreos.com/v1alpha1.SlackConfirmationField">SlackConfirmationField
@@ -37325,7 +38036,7 @@ int64
 <em>(Optional)</em>
 <p>messageThreadID defines the Telegram Group Topic ID for threaded messages.
 This allows sending messages to specific topics within Telegram groups.
-It requires Alertmanager &gt;= 0.26.0.</p>
+It requires Alertmanager &gt;= 0.28.0.</p>
 </td>
 </tr>
 <tr>
@@ -39044,7 +39755,7 @@ for the inhibition to take effect. This ensures related alerts are properly grou
 <h3 id="monitoring.coreos.com/v1beta1.KeyValue">KeyValue
 </h3>
 <p>
-(<em>Appears on:</em><a href="#monitoring.coreos.com/v1beta1.EmailConfig">EmailConfig</a>, <a href="#monitoring.coreos.com/v1beta1.OpsGenieConfig">OpsGenieConfig</a>, <a href="#monitoring.coreos.com/v1beta1.PagerDutyConfig">PagerDutyConfig</a>, <a href="#monitoring.coreos.com/v1beta1.VictorOpsConfig">VictorOpsConfig</a>)
+(<em>Appears on:</em><a href="#monitoring.coreos.com/v1beta1.EmailConfig">EmailConfig</a>, <a href="#monitoring.coreos.com/v1beta1.OpsGenieConfig">OpsGenieConfig</a>, <a href="#monitoring.coreos.com/v1beta1.PagerDutyConfig">PagerDutyConfig</a>, <a href="#monitoring.coreos.com/v1beta1.Route">Route</a>, <a href="#monitoring.coreos.com/v1beta1.VictorOpsConfig">VictorOpsConfig</a>)
 </p>
 <div>
 <p>KeyValue defines a (key, value) tuple.</p>
@@ -40538,7 +41249,11 @@ string
 <td>
 <em>(Optional)</em>
 <p>msteamsConfigs defines the list of MSTeams configurations.
-It requires Alertmanager &gt;= 0.26.0.</p>
+It requires Alertmanager &gt;= 0.26.0.
+Deprecated: Microsoft is deprecating the creation and usage
+of Microsoft 365 connectors via Microsoft Teams.
+Consider migrating to Flow-based MSTeamsV2.
+<a href="https://devblogs.microsoft.com/microsoft365dev/retirement-of-office-365-connectors-within-microsoft-teams/">https://devblogs.microsoft.com/microsoft365dev/retirement-of-office-365-connectors-within-microsoft-teams/</a></p>
 </td>
 </tr>
 <tr>
@@ -40881,6 +41596,21 @@ These appear as buttons that users can click to trigger responses.</p>
 </tr>
 <tr>
 <td>
+<code>messageText</code><br/>
+<em>
+string
+</em>
+</td>
+<td>
+<em>(Optional)</em>
+<p>messageText is a top-level message text, shown above the attachment
+and used in desktop and push notifications.
+If unset, notifications show only a generic placeholder.
+It requires Alertmanager &gt;= v0.35.0.</p>
+</td>
+</tr>
+<tr>
+<td>
 <code>httpConfig</code><br/>
 <em>
 <a href="#monitoring.coreos.com/v1beta1.HTTPConfig">
@@ -41109,6 +41839,23 @@ route by the Prometheus operator.</p>
 <td>
 <em>(Optional)</em>
 <p>activeTimeIntervals is a list of TimeInterval names when this route should be active.</p>
+</td>
+</tr>
+<tr>
+<td>
+<code>labels</code><br/>
+<em>
+<a href="#monitoring.coreos.com/v1beta1.KeyValue">
+[]KeyValue
+</a>
+</em>
+</td>
+<td>
+<em>(Optional)</em>
+<p>labels defines the list of labels that will be attached to the alerts matching this route.
+They can be inherited by child routes and can be overridden by child routes.
+The values support template expressions.</p>
+<p>It requires Alertmanager &gt;= 0.34.0.</p>
 </td>
 </tr>
 </tbody>
@@ -41771,6 +42518,21 @@ when alert state changes. Please note that Webhook URLs do not support updates.
 It requires Alertmanager &gt;= v0.32.0.</p>
 </td>
 </tr>
+<tr>
+<td>
+<code>postUpdatesToThread</code><br/>
+<em>
+bool
+</em>
+</td>
+<td>
+<em>(Optional)</em>
+<p>postUpdatesToThread posts subsequent notifications of an alert group as
+replies in the thread of the initial message instead of new channel messages.
+Please note that Webhook URLs do not support threads.
+It requires Alertmanager &gt;= v0.35.0.</p>
+</td>
+</tr>
 </tbody>
 </table>
 <h3 id="monitoring.coreos.com/v1beta1.SlackConfirmationField">SlackConfirmationField
@@ -42004,7 +42766,7 @@ int64
 <em>(Optional)</em>
 <p>messageThreadID defines the Telegram Group Topic ID for threaded messages.
 This allows sending messages to specific topics within Telegram groups.
-It requires Alertmanager &gt;= 0.26.0.</p>
+It requires Alertmanager &gt;= 0.28.0.</p>
 </td>
 </tr>
 <tr>

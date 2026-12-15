@@ -18,12 +18,15 @@ import (
 	"context"
 	"fmt"
 	"log/slog"
+	"maps"
 	"reflect"
+	"slices"
 	"strconv"
 	"strings"
 	"time"
 
 	"github.com/google/uuid"
+	"github.com/prometheus/common/model"
 	appsv1 "k8s.io/api/apps/v1"
 	corev1 "k8s.io/api/core/v1"
 	apierrors "k8s.io/apimachinery/pkg/api/errors"
@@ -35,6 +38,7 @@ import (
 
 	monitoringv1 "github.com/prometheus-operator/prometheus-operator/pkg/apis/monitoring/v1"
 	"github.com/prometheus-operator/prometheus-operator/pkg/operator"
+	"github.com/prometheus-operator/prometheus-operator/pkg/prometheus/validation"
 )
 
 // Config defines the operator's parameters for the Prometheus controllers.
@@ -131,6 +135,7 @@ func (cg *ConfigGenerator) validateRemoteWriteSpec(spec monitoringv1.RemoteWrite
 		"authorization": spec.Authorization,
 		"sigv4":         spec.Sigv4,
 		"azureAd":       spec.AzureAD,
+		"googleIAM":     spec.GoogleIAM,
 	} {
 		if reflect.ValueOf(v).IsNil() {
 			continue
@@ -209,7 +214,146 @@ func (cg *ConfigGenerator) validateRemoteWriteSpec(spec monitoringv1.RemoteWrite
 		}
 	}
 
+	if spec.GoogleIAM != nil && !cg.WithMinimumVersion(GoogleIAMMinVersion).IsCompatible() {
+		return fmt.Errorf("googleIAM requires Prometheus >= v%s", GoogleIAMMinVersion)
+	}
+
+	lcv, err := validation.NewLabelConfigValidatorFromVersion(cg.version)
+	if err != nil {
+		return fmt.Errorf("failed to create the relabel configuration validator: %w", err)
+	}
+
+	if err := lcv.Validate(spec.WriteRelabelConfigs); err != nil {
+		return fmt.Errorf("invalid writeRelabelConfigs: %w", err)
+	}
+
+	if err := validateRemoteHeaders(spec.Headers); err != nil {
+		return err
+	}
+
+	if err := validateQueueConfig(spec.QueueConfig); err != nil {
+		return fmt.Errorf("queueConfig: %w", err)
+	}
+
+	if err := validateMetadataConfig(spec); err != nil {
+		return fmt.Errorf("metadataConfig: %w", err)
+	}
+
 	return spec.Validate()
+}
+
+// reservedRemoteHeaders is the list of HTTP headers which can't be set in the
+// remote write and remote read configurations.
+// Reference:
+// https://github.com/prometheus/prometheus/blob/v3.15.1/config/config.go#L49-L70
+var reservedRemoteHeaders = sets.New(
+	"host",
+	"content-encoding",
+	"content-length",
+	"content-type",
+	"user-agent",
+	"connection",
+	"keep-alive",
+	"proxy-authenticate",
+	"proxy-authorization",
+	"www-authenticate",
+	"accept-encoding",
+	"x-prometheus-remote-write-version",
+	"x-prometheus-remote-read-version",
+	// Added by SigV4.
+	"x-amz-date",
+	"x-amz-security-token",
+	"x-amz-content-sha256",
+)
+
+// validateRemoteHeaders returns an error if the headers of a remote write or
+// remote read configuration contain a header that Prometheus doesn't allow.
+// Prometheus refuses to load a configuration with such headers.
+func validateRemoteHeaders(headers map[string]string) error {
+	for _, header := range slices.Sorted(maps.Keys(headers)) {
+		h := strings.ToLower(header)
+
+		if h == "authorization" {
+			return fmt.Errorf("headers: %q can't be set, use the basicAuth, authorization, oauth2, sigv4, azureAd or googleIAM fields instead", header)
+		}
+
+		if reservedRemoteHeaders.Has(h) {
+			return fmt.Errorf("headers: %q is a reserved header and can't be set", header)
+		}
+	}
+
+	return nil
+}
+
+// validateQueueConfig returns an error if maxBackoff is less than minBackoff,
+// which makes Prometheus fail to load its configuration. These fields aren't
+// validated by the CRD because CEL can't compare durations within the cost
+// budget.
+func validateQueueConfig(qc *monitoringv1.QueueConfig) error {
+	if qc == nil || (qc.MinBackoff == nil && qc.MaxBackoff == nil) {
+		return nil
+	}
+
+	minBackoff := ptr.Deref(qc.MinBackoff, defaultQueueMinBackoff)
+	maxBackoff := ptr.Deref(qc.MaxBackoff, defaultQueueMaxBackoff)
+
+	minDuration, err := model.ParseDuration(string(minBackoff))
+	if err != nil {
+		return fmt.Errorf("invalid minBackoff: %w", err)
+	}
+
+	maxDuration, err := model.ParseDuration(string(maxBackoff))
+	if err != nil {
+		return fmt.Errorf("invalid maxBackoff: %w", err)
+	}
+
+	// The values contradict each other. Prometheus rejects them since v3.12.0.
+	if maxDuration < minDuration {
+		return fmt.Errorf(
+			"maxBackoff (%s) must not be less than minBackoff (%s)",
+			describeBackoff(qc.MaxBackoff, maxBackoff),
+			describeBackoff(qc.MinBackoff, minBackoff),
+		)
+	}
+
+	return nil
+}
+
+// describeBackoff returns the value to print in an error message, telling
+// whether it's the default value.
+func describeBackoff(set *monitoringv1.Duration, value monitoringv1.Duration) string {
+	if set == nil {
+		return "default " + string(value)
+	}
+
+	return string(value)
+}
+
+// validateMetadataConfig returns an error if sendInterval isn't greater than
+// zero when the metadata is sent with Remote Write 1.0. This field isn't
+// validated by the CRD because CEL can't parse durations within the cost
+// budget.
+func validateMetadataConfig(spec monitoringv1.RemoteWriteSpec) error {
+	mc := spec.MetadataConfig
+	if mc == nil || !mc.Send || ptr.Deref(spec.MessageVersion, "") == monitoringv1.RemoteWriteMessageVersion2_0 {
+		return nil
+	}
+
+	// The operator doesn't write an empty interval.
+	if mc.SendInterval == "" {
+		return nil
+	}
+
+	sendInterval, err := model.ParseDuration(string(mc.SendInterval))
+	if err != nil {
+		return fmt.Errorf("invalid sendInterval: %w", err)
+	}
+
+	if sendInterval <= 0 {
+		return fmt.Errorf("sendInterval (%s) must be greater than 0", mc.SendInterval)
+	}
+
+	return nil
 }
 
 func (cg *ConfigGenerator) checkAzureADManagedIdentity(mid *monitoringv1.ManagedIdentity) error {
@@ -301,6 +445,16 @@ func (sr *StatusReporter) Process(ctx context.Context, logger *slog.Logger, p mo
 
 		sset := obj.(*appsv1.StatefulSet).DeepCopy()
 		if sr.dc.DeletionInProgress(sset) {
+			// The statefulset is going away (it may still belong to a previous
+			// object with the same name), so it can't make this shard available.
+			statuses, reasons = append(statuses, monitoringv1.ConditionFalse), append(reasons, "StatefulSetDeletionInProgress")
+			messages = append(messages, fmt.Sprintf("shard %d: statefulset %s is being deleted", shard, ssetName))
+			pStatus.ShardStatuses = append(
+				pStatus.ShardStatuses,
+				monitoringv1.ShardStatus{
+					ShardID: strconv.Itoa(shard),
+				})
+
 			continue
 		}
 

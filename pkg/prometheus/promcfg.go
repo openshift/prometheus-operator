@@ -59,6 +59,13 @@ const (
 	defaultReplicaExternalLabelName      = "prometheus_replica"
 	defaultTopologyZoneExternalLabelName = "zone"
 
+	// NOTE: the CEL validation rule of QueueConfig hardcodes the shard values,
+	// so changing them requires updating the rule too.
+	defaultQueueMinShards  = 1
+	defaultQueueMaxShards  = 50
+	defaultQueueMinBackoff = "30ms"
+	defaultQueueMaxBackoff = "5s"
+
 	hashLabelNameForSharding          = "__tmp_hash"
 	hashLabelNameForDisablingSharding = "__tmp_disable_sharding"
 
@@ -93,8 +100,7 @@ type ConfigGenerator struct {
 	prometheusRetentionPolicies bool
 	podTopologyLabelsSupported  bool
 	inlineTLSConfig             bool
-
-	bypassVersionCheck bool
+	googleIAMDir                string
 }
 
 type ConfigGeneratorOption func(*ConfigGenerator)
@@ -140,11 +146,22 @@ func WithInlineTLSConfig() ConfigGeneratorOption {
 	}
 }
 
-// WithoutVersionCheck returns a [ConfigGenerator] which doesn't perform any
-// version check.
-func WithoutVersionCheck() ConfigGeneratorOption {
+// WithPrometheusVersion sets the Prometheus version assumed by the generator.
+// It is only useful when the generator isn't bound to a
+// Prometheus/PrometheusAgent object, e.g. the ThanosRuler remote-write
+// configuration which needs to be validated against the Prometheus version
+// equivalent to the Thanos version.
+func WithPrometheusVersion(version semver.Version) ConfigGeneratorOption {
 	return func(cg *ConfigGenerator) {
-		cg.bypassVersionCheck = true
+		cg.version = version
+	}
+}
+
+// WithGoogleIAMDir sets the directory where Google IAM credential secrets are
+// mounted in the container. Defaults to GoogleIAMDir when unset.
+func WithGoogleIAMDir(dir string) ConfigGeneratorOption {
+	return func(cg *ConfigGenerator) {
+		cg.googleIAMDir = dir
 	}
 }
 
@@ -159,8 +176,9 @@ func NewConfigGenerator(
 	}
 
 	cg := &ConfigGenerator{
-		logger: logger,
-		prom:   p,
+		logger:       logger,
+		prom:         p,
+		googleIAMDir: GoogleIAMDir,
 	}
 
 	if cg.prom == nil {
@@ -287,7 +305,7 @@ func (cg *ConfigGenerator) WithKeyVals(keyvals ...any) *ConfigGenerator {
 		prometheusRetentionPolicies: cg.prometheusRetentionPolicies,
 		podTopologyLabelsSupported:  cg.podTopologyLabelsSupported,
 		inlineTLSConfig:             cg.inlineTLSConfig,
-		bypassVersionCheck:          cg.bypassVersionCheck,
+		googleIAMDir:                cg.googleIAMDir,
 	}
 }
 
@@ -296,10 +314,6 @@ func (cg *ConfigGenerator) WithKeyVals(keyvals ...any) *ConfigGenerator {
 // given version.
 // The method panics if version isn't a valid SemVer value.
 func (cg *ConfigGenerator) WithMinimumVersion(version string) *ConfigGenerator {
-	if cg.bypassVersionCheck {
-		return cg
-	}
-
 	if cg.version.LT(semver.MustParse(version)) {
 		return &ConfigGenerator{
 			logger:                      cg.logger.With("minimum_version", version),
@@ -314,7 +328,7 @@ func (cg *ConfigGenerator) WithMinimumVersion(version string) *ConfigGenerator {
 			prometheusRetentionPolicies: cg.prometheusRetentionPolicies,
 			podTopologyLabelsSupported:  cg.podTopologyLabelsSupported,
 			inlineTLSConfig:             cg.inlineTLSConfig,
-			bypassVersionCheck:          cg.bypassVersionCheck,
+			googleIAMDir:                cg.googleIAMDir,
 		}
 	}
 
@@ -326,10 +340,6 @@ func (cg *ConfigGenerator) WithMinimumVersion(version string) *ConfigGenerator {
 // equal to the given version.
 // The method panics if version isn't a valid SemVer value.
 func (cg *ConfigGenerator) WithMaximumVersion(version string) *ConfigGenerator {
-	if cg.bypassVersionCheck {
-		return cg
-	}
-
 	if cg.version.GTE(semver.MustParse(version)) {
 		return &ConfigGenerator{
 			logger:                      cg.logger.With("maximum_version", version),
@@ -344,7 +354,7 @@ func (cg *ConfigGenerator) WithMaximumVersion(version string) *ConfigGenerator {
 			prometheusRetentionPolicies: cg.prometheusRetentionPolicies,
 			podTopologyLabelsSupported:  cg.podTopologyLabelsSupported,
 			inlineTLSConfig:             cg.inlineTLSConfig,
-			bypassVersionCheck:          cg.bypassVersionCheck,
+			googleIAMDir:                cg.googleIAMDir,
 		}
 	}
 
@@ -466,6 +476,17 @@ func (cg *ConfigGenerator) AddTrackTimestampsStaleness(cfg yaml.MapSlice, trackT
 	}
 
 	return cg.WithMinimumVersion("2.48.0").AppendMapItem(cfg, "track_timestamps_staleness", *trackTimestampsStaleness)
+}
+
+// addExtraScrapeMetrics adds the extra_scrape_metrics field into a scrape
+// configuration. Unlike the global setting, the per-scrape override is not
+// honored on Prometheus < v3.10.0, hence the version-gated warning.
+func (cg *ConfigGenerator) addExtraScrapeMetrics(cfg yaml.MapSlice, extraScrapeMetrics *bool) yaml.MapSlice {
+	if extraScrapeMetrics == nil {
+		return cfg
+	}
+
+	return cg.WithMinimumVersion("3.10.0").AppendMapItem(cfg, "extra_scrape_metrics", *extraScrapeMetrics)
 }
 
 // addScrapeProtocols adds the scrape_protocols field into the configuration.
@@ -715,6 +736,10 @@ func (cg *ConfigGenerator) addSigv4ToYaml(cfg yaml.MapSlice,
 		sigv4Cfg = cg.WithMinimumVersion("2.54.0").AppendMapItem(sigv4Cfg, "use_fips_sts_endpoint", *sigv4.UseFIPSSTSEndpoint)
 	}
 
+	if sigv4.ServiceName != "" {
+		sigv4Cfg = cg.WithMinimumVersion("3.5.0").AppendMapItem(sigv4Cfg, "service_name", sigv4.ServiceName)
+	}
+
 	return cg.WithKeyVals("component", strings.Split(assetStoreKey, "/")[0]).AppendMapItem(cfg, "sigv4", sigv4Cfg)
 }
 
@@ -795,7 +820,6 @@ func (cg *ConfigGenerator) buildExternalLabels() yaml.MapSlice {
 		if ss != nil && ss.Mode != nil &&
 			*ss.Mode == monitoringv1.TopologyShardingStrategyMode &&
 			ss.Topology != nil {
-
 			// Default label name is "zone"; nil means use default.
 			// Empty string means skip.
 			zoneExternalLabelName := ptr.Deref(ss.Topology.ExternalLabelName, defaultTopologyZoneExternalLabelName)
@@ -861,7 +885,6 @@ func (cg *ConfigGenerator) addSafeTLStoYaml(
 	store assets.StoreGetter,
 	safetls *monitoringv1.SafeTLSConfig,
 ) yaml.MapSlice {
-
 	if safetls == nil {
 		return cfg
 	}
@@ -994,13 +1017,19 @@ func CompareScrapeTimeoutToScrapeInterval(scrapeTimeout, scrapeInterval monitori
 	return nil
 }
 
+// ConfigResources holds the valid configuration resources selected by a
+// Prometheus or PrometheusAgent resource.
+type ConfigResources struct {
+	ServiceMonitors map[string]*monitoringv1.ServiceMonitor
+	PodMonitors     map[string]*monitoringv1.PodMonitor
+	Probes          map[string]*monitoringv1.Probe
+	ScrapeConfigs   map[string]*monitoringv1alpha1.ScrapeConfig
+}
+
 // GenerateServerConfiguration creates a serialized YAML representation of a Prometheus Server configuration using the provided resources.
 func (cg *ConfigGenerator) GenerateServerConfiguration(
 	p *monitoringv1.Prometheus,
-	sMons map[string]*monitoringv1.ServiceMonitor,
-	pMons map[string]*monitoringv1.PodMonitor,
-	probes map[string]*monitoringv1.Probe,
-	sCons map[string]*monitoringv1alpha1.ScrapeConfig,
+	resources ConfigResources,
 	store *assets.StoreBuilder,
 	additionalScrapeConfigs []byte,
 	additionalAlertRelabelConfigs []byte,
@@ -1038,10 +1067,10 @@ func (cg *ConfigGenerator) GenerateServerConfiguration(
 		shards          = shardsNumber(cg.prom)
 	)
 
-	scrapeConfigs = cg.appendServiceMonitorConfigs(scrapeConfigs, sMons, apiserverConfig, store, shards)
-	scrapeConfigs = cg.appendPodMonitorConfigs(scrapeConfigs, pMons, apiserverConfig, store, shards)
-	scrapeConfigs = cg.appendProbeConfigs(scrapeConfigs, probes, apiserverConfig, store, shards)
-	scrapeConfigs, err := cg.appendScrapeConfigs(scrapeConfigs, sCons, store, shards)
+	scrapeConfigs = cg.appendServiceMonitorConfigs(scrapeConfigs, resources.ServiceMonitors, apiserverConfig, store, shards)
+	scrapeConfigs = cg.appendPodMonitorConfigs(scrapeConfigs, resources.PodMonitors, apiserverConfig, store, shards)
+	scrapeConfigs = cg.appendProbeConfigs(scrapeConfigs, resources.Probes, apiserverConfig, store, shards)
+	scrapeConfigs, err := cg.appendScrapeConfigs(scrapeConfigs, resources.ScrapeConfigs, store, shards)
 	if err != nil {
 		return nil, fmt.Errorf("generate scrape configs: %w", err)
 	}
@@ -1343,13 +1372,22 @@ func (cg *ConfigGenerator) BuildCommonPrometheusArgs() []monitoringv1.Argument {
 		}
 	}
 
+	// Auto-enable the extra-scrape-metrics feature flag for Prometheus
+	// versions that support the feature but not the global config option;
+	// for >= v3.10.0 the config field emitted by appendExtraScrapeMetrics
+	// is used instead. Duplicate values in enableFeatures are fine.
+	if ptr.Deref(cpf.ExtraScrapeMetrics, false) &&
+		cg.Version().GTE(semver.MustParse("2.32.0")) && cg.Version().LT(semver.MustParse("3.10.0")) {
+		promArgs = cg.AppendCommandlineArgument(promArgs, monitoringv1.Argument{Name: "enable-feature", Value: "extra-scrape-metrics"})
+	}
+
 	if cpf.ExternalURL != "" {
 		promArgs = append(promArgs, monitoringv1.Argument{Name: "web.external-url", Value: cpf.ExternalURL})
 	}
 
 	promArgs = append(promArgs, monitoringv1.Argument{Name: "web.route-prefix", Value: cpf.WebRoutePrefix()})
 
-	if cpf.LogLevel != "" && cpf.LogLevel != "info" {
+	if cpf.LogLevel != "" && !cg.WithMinimumVersion("3.15.0").IsCompatible() {
 		promArgs = append(promArgs, monitoringv1.Argument{Name: "log.level", Value: cpf.LogLevel})
 	}
 
@@ -1434,7 +1472,14 @@ func (cg *ConfigGenerator) buildProbeHandler(probePath string) corev1.ProbeHandl
 			Host:   "localhost:9090",
 			Path:   probePath,
 		}
-		handler.Exec = operator.ExecAction(probeURL.String())
+		// promtool check healthy|ready exists since Prometheus 2.44.0 and is
+		// available in distroless images that lack curl/wget. Older versions and
+		// the config-reloader keep the shell-based ExecAction.
+		if cg.WithMinimumVersion("2.44.0").IsCompatible() {
+			handler.Exec = operator.PromtoolExecAction(probeURL.String())
+		} else {
+			handler.Exec = operator.ExecAction(probeURL.String())
+		}
 
 		return handler
 	}
@@ -1548,7 +1593,6 @@ func (cg *ConfigGenerator) generatePodMonitorConfig(
 	// Exact label matches.
 	// If roleSelector is set, we don't need to add the service labels to the relabeling rules.
 	if ptr.Deref(m.Spec.SelectorMechanism, monitoringv1.SelectorMechanismRelabel) == monitoringv1.SelectorMechanismRelabel {
-
 		for _, k := range sortutil.SortedKeys(m.Spec.Selector.MatchLabels) {
 			relabelings = append(relabelings, yaml.MapSlice{
 				{Key: "action", Value: "keep"},
@@ -1697,6 +1741,7 @@ func (cg *ConfigGenerator) generatePodMonitorConfig(
 	cfg = cg.AddLimitsToYAML(cfg, keepDroppedTargetsKey, m.Spec.KeepDroppedTargets, cpf.EnforcedKeepDroppedTargets)
 	cfg = cg.addNativeHistogramConfig(cfg, m.Spec.NativeHistogramConfig)
 	cfg = cg.addScrapeProtocols(cfg, m.Spec.ScrapeProtocols)
+	cfg = cg.addExtraScrapeMetrics(cfg, m.Spec.ExtraScrapeMetrics)
 	cfg = cg.addFallbackScrapeProtocol(cfg, mergeFallbackScrapeProtocolWithScrapeClass(m.Spec.FallbackScrapeProtocol, scrapeClass))
 
 	if bodySizeLimit := getLowerByteSize(m.Spec.BodySizeLimit, &cpf); !isByteSizeEmpty(bodySizeLimit) {
@@ -1774,6 +1819,7 @@ func (cg *ConfigGenerator) generateProbeConfig(
 	cfg = cg.AddLimitsToYAML(cfg, keepDroppedTargetsKey, m.Spec.KeepDroppedTargets, cpf.EnforcedKeepDroppedTargets)
 	cfg = cg.addNativeHistogramConfig(cfg, m.Spec.NativeHistogramConfig)
 	cfg = cg.addScrapeProtocols(cfg, m.Spec.ScrapeProtocols)
+	cfg = cg.addExtraScrapeMetrics(cfg, m.Spec.ExtraScrapeMetrics)
 	cfg = cg.addFallbackScrapeProtocol(cfg, mergeFallbackScrapeProtocolWithScrapeClass(m.Spec.FallbackScrapeProtocol, scrapeClass))
 
 	if cpf.EnforcedBodySizeLimit != "" {
@@ -2244,6 +2290,7 @@ func (cg *ConfigGenerator) generateServiceMonitorConfig(
 	cfg = cg.AddLimitsToYAML(cfg, keepDroppedTargetsKey, m.Spec.KeepDroppedTargets, cpf.EnforcedKeepDroppedTargets)
 	cfg = cg.addNativeHistogramConfig(cfg, m.Spec.NativeHistogramConfig)
 	cfg = cg.addScrapeProtocols(cfg, m.Spec.ScrapeProtocols)
+	cfg = cg.addExtraScrapeMetrics(cfg, m.Spec.ExtraScrapeMetrics)
 	cfg = cg.addFallbackScrapeProtocol(cfg, mergeFallbackScrapeProtocolWithScrapeClass(m.Spec.FallbackScrapeProtocol, scrapeClass))
 
 	if bodySizeLimit := getLowerByteSize(m.Spec.BodySizeLimit, &cpf); !isByteSizeEmpty(bodySizeLimit) {
@@ -2433,8 +2480,8 @@ func generateRelabelConfig(rc []monitoringv1.RelabelConfig) []yaml.MapSlice {
 			relabeling = append(relabeling, yaml.MapItem{Key: "target_label", Value: c.TargetLabel})
 		}
 
-		if c.Regex != "" {
-			relabeling = append(relabeling, yaml.MapItem{Key: "regex", Value: c.Regex})
+		if c.Regex != nil {
+			relabeling = append(relabeling, yaml.MapItem{Key: "regex", Value: *c.Regex})
 		}
 
 		if c.Modulus != 0 {
@@ -2736,12 +2783,12 @@ func (cg *ConfigGenerator) generateAdditionalScrapeConfigs(
 			}
 			values, ok := mapItem.Value.([]any)
 			if !ok {
-				return nil, fmt.Errorf("error parsing relabel configs: %w", err)
+				return nil, fmt.Errorf("error parsing relabel configs: expected a list, got %T", mapItem.Value)
 			}
 			for _, value := range values {
 				relabeling, ok := value.(yaml.MapSlice)
 				if !ok {
-					return nil, fmt.Errorf("error parsing relabel config: %w", err)
+					return nil, fmt.Errorf("error parsing relabel config: expected a map, got %T", value)
 				}
 				relabelings = append(relabelings, relabeling)
 			}
@@ -2880,10 +2927,33 @@ func toProtobufMessageVersion(mv monitoringv1.RemoteWriteMessageVersion) string 
 	return "prometheus.WriteRequest"
 }
 
+func toRemoteWriteMode(m monitoringv1.RemoteWriteMode) string {
+	switch m {
+	case monitoringv1.RemoteWriteModeStateless:
+		return "stateless"
+	case monitoringv1.RemoteWriteModeStatelessST:
+		return "stateless-st"
+	case monitoringv1.RemoteWriteModeNone:
+		return "none"
+	}
+
+	return "none"
+}
+
 // AddRemoteWriteToStore validates the remote-write configurations and loads
 // all secret/configmap references into the store.
 func (cg *ConfigGenerator) AddRemoteWriteToStore(ctx context.Context, store *assets.StoreBuilder, namespace string, rws []monitoringv1.RemoteWriteSpec) error {
+	// Prometheus refuses to load a configuration with remote write
+	// configurations having the same name.
+	names := map[string]int{}
 	for i, rw := range rws {
+		if name := ptr.Deref(rw.Name, ""); name != "" {
+			if j, found := names[name]; found {
+				return fmt.Errorf("remoteWrite[%d]: name %q is already used by remoteWrite[%d]", i, name, j)
+			}
+			names[name] = i
+		}
+
 		if err := cg.validateRemoteWriteSpec(rw); err != nil {
 			return fmt.Errorf("remoteWrite[%d]: %w", i, err)
 		}
@@ -2899,234 +2969,256 @@ func (cg *ConfigGenerator) AddRemoteWriteToStore(ctx context.Context, store *ass
 func (cg *ConfigGenerator) GenerateRemoteWriteConfig(rws []monitoringv1.RemoteWriteSpec, s assets.StoreGetter) yaml.MapItem {
 	var cfgs []yaml.MapSlice
 
-	for i, spec := range rws {
-		cfg := yaml.MapSlice{
-			{Key: "url", Value: spec.URL},
-		}
-
-		if spec.RemoteTimeout != nil {
-			cfg = append(cfg, yaml.MapItem{Key: "remote_timeout", Value: *spec.RemoteTimeout})
-		}
-
-		if len(spec.Headers) > 0 {
-			cfg = cg.WithMinimumVersion("2.15.0").AppendMapItem(cfg, "headers", stringMapToMapSlice(spec.Headers))
-		}
-
-		if ptr.Deref(spec.Name, "") != "" {
-			cfg = cg.WithMinimumVersion("2.15.0").AppendMapItem(cfg, "name", *spec.Name)
-		}
-
-		if spec.MessageVersion != nil {
-			cfg = cg.WithMinimumVersion("2.54.0").AppendMapItem(cfg, "protobuf_message", toProtobufMessageVersion(*spec.MessageVersion))
-		}
-
-		if spec.SendExemplars != nil {
-			cfg = cg.WithMinimumVersion("2.27.0").AppendMapItem(cfg, "send_exemplars", spec.SendExemplars)
-		}
-
-		if spec.SendNativeHistograms != nil {
-			cfg = cg.WithMinimumVersion("2.40.0").AppendMapItem(cfg, "send_native_histograms", spec.SendNativeHistograms)
-		}
-
-		var relabelings []yaml.MapSlice
-		for _, c := range spec.WriteRelabelConfigs {
-			var relabeling yaml.MapSlice
-
-			if len(c.SourceLabels) > 0 {
-				relabeling = append(relabeling, yaml.MapItem{Key: "source_labels", Value: c.SourceLabels})
-			}
-
-			if c.Separator != nil {
-				relabeling = append(relabeling, yaml.MapItem{Key: "separator", Value: *c.Separator})
-			}
-
-			if c.TargetLabel != "" {
-				relabeling = append(relabeling, yaml.MapItem{Key: "target_label", Value: c.TargetLabel})
-			}
-
-			if c.Regex != "" {
-				relabeling = append(relabeling, yaml.MapItem{Key: "regex", Value: c.Regex})
-			}
-
-			if c.Modulus != 0 {
-				relabeling = append(relabeling, yaml.MapItem{Key: "modulus", Value: c.Modulus})
-			}
-
-			if c.Replacement != nil {
-				relabeling = append(relabeling, yaml.MapItem{Key: "replacement", Value: *c.Replacement})
-			}
-
-			if c.Action != "" {
-				relabeling = append(relabeling, yaml.MapItem{Key: "action", Value: strings.ToLower(c.Action)})
-			}
-
-			relabelings = append(relabelings, relabeling)
-		}
-
-		if len(relabelings) > 0 {
-			cfg = append(cfg, yaml.MapItem{Key: "write_relabel_configs", Value: relabelings})
-		}
-
-		cfg = cg.addBasicAuthToYaml(cfg, s, spec.BasicAuth)
-
-		//nolint:staticcheck // Ignore SA1019 this field is marked as deprecated.
-		if spec.BearerToken != "" {
-			cg.logger.Warn("'bearerToken' is deprecated, use 'authorization' instead.")
-			cfg = append(cfg, yaml.MapItem{Key: "bearer_token", Value: spec.BearerToken})
-		}
-
-		//nolint:staticcheck // Ignore SA1019 this field is marked as deprecated.
-		if spec.BearerTokenFile != "" {
-			cg.logger.Debug("'bearerTokenFile' is deprecated, use 'authorization' instead.")
-			cfg = append(cfg, yaml.MapItem{Key: "bearer_token_file", Value: spec.BearerTokenFile})
-		}
-
-		cfg = cg.addOAuth2ToYaml(cfg, s, spec.OAuth2)
-
-		cfg = cg.addTLStoYaml(cfg, s, spec.TLSConfig)
-
-		cfg = cg.addAuthorizationToYaml(cfg, s, spec.Authorization)
-
-		cfg = cg.addProxyConfigtoYaml(cfg, s, spec.ProxyConfig)
-
-		cfg = cg.WithMinimumVersion("2.26.0").addSigv4ToYaml(cfg, fmt.Sprintf("remoteWrite/%d", i), s, spec.Sigv4)
-
-		if spec.AzureAD != nil {
-			azureAd := yaml.MapSlice{}
-
-			if spec.AzureAD.ManagedIdentity != nil {
-				managedIdentity := yaml.MapSlice{}
-				if clientID := ptr.Deref(spec.AzureAD.ManagedIdentity.ClientID, ""); clientID != "" {
-					managedIdentity = append(managedIdentity, yaml.MapItem{Key: "client_id", Value: clientID})
-				}
-				azureAd = append(azureAd, yaml.MapItem{Key: "managed_identity", Value: managedIdentity})
-			}
-
-			if spec.AzureAD.OAuth != nil {
-				b, err := s.GetSecretKey(spec.AzureAD.OAuth.ClientSecret)
-				if err != nil {
-					cg.logger.Error("invalid Azure OAuth client secret", "err", err)
-				} else {
-					azureAd = cg.WithMinimumVersion("2.48.0").AppendMapItem(azureAd, "oauth", yaml.MapSlice{
-						{Key: "client_id", Value: spec.AzureAD.OAuth.ClientID},
-						{Key: "client_secret", Value: string(b)},
-						{Key: "tenant_id", Value: spec.AzureAD.OAuth.TenantID},
-					})
-				}
-			}
-
-			if spec.AzureAD.SDK != nil {
-				azureAd = cg.WithMinimumVersion("2.52.0").AppendMapItem(
-					azureAd,
-					"sdk",
-					yaml.MapSlice{
-						{Key: "tenant_id", Value: ptr.Deref(spec.AzureAD.SDK.TenantID, "")},
-					})
-			}
-
-			if spec.AzureAD.WorkloadIdentity != nil {
-				workloadIdentityConfig := yaml.MapSlice{
-					{Key: "client_id", Value: spec.AzureAD.WorkloadIdentity.ClientID},
-					{Key: "tenant_id", Value: spec.AzureAD.WorkloadIdentity.TenantID},
-				}
-
-				azureAd = cg.WithMinimumVersion("3.7.0").AppendMapItem(azureAd, "workload_identity", workloadIdentityConfig)
-			}
-
-			if spec.AzureAD.Cloud != nil {
-				azureAd = append(azureAd, yaml.MapItem{Key: "cloud", Value: spec.AzureAD.Cloud})
-			}
-
-			if scope := ptr.Deref(spec.AzureAD.Scope, ""); scope != "" {
-				azureAd = cg.WithMinimumVersion("3.9.0").AppendMapItem(azureAd, "scope", scope)
-			}
-
-			cfg = cg.WithMinimumVersion("2.45.0").AppendMapItem(cfg, "azuread", azureAd)
-		}
-
-		if spec.FollowRedirects != nil {
-			cfg = cg.WithMinimumVersion("2.26.0").AppendMapItem(cfg, "follow_redirects", spec.FollowRedirects)
-		}
-
-		if spec.EnableHttp2 != nil {
-			cfg = cg.WithMinimumVersion("2.35.0").AppendMapItem(cfg, "enable_http2", *spec.EnableHttp2)
-		}
-
-		if spec.QueueConfig != nil {
-			queueConfig := yaml.MapSlice{}
-
-			if spec.QueueConfig.Capacity != int(0) {
-				queueConfig = append(queueConfig, yaml.MapItem{Key: "capacity", Value: spec.QueueConfig.Capacity})
-			}
-
-			if spec.QueueConfig.MinShards != int(0) {
-				queueConfig = cg.WithMinimumVersion("2.6.0").AppendMapItem(queueConfig, "min_shards", spec.QueueConfig.MinShards)
-			}
-
-			if spec.QueueConfig.MaxShards != int(0) {
-				queueConfig = append(queueConfig, yaml.MapItem{Key: "max_shards", Value: spec.QueueConfig.MaxShards})
-			}
-
-			if spec.QueueConfig.MaxSamplesPerSend != int(0) {
-				queueConfig = append(queueConfig, yaml.MapItem{Key: "max_samples_per_send", Value: spec.QueueConfig.MaxSamplesPerSend})
-			}
-
-			if spec.QueueConfig.BatchSendDeadline != nil {
-				queueConfig = append(queueConfig, yaml.MapItem{Key: "batch_send_deadline", Value: string(*spec.QueueConfig.BatchSendDeadline)})
-			}
-
-			if spec.QueueConfig.MaxRetries != int(0) {
-				queueConfig = cg.WithMaximumVersion("2.11.0").AppendMapItem(queueConfig, "max_retries", spec.QueueConfig.MaxRetries)
-			}
-
-			if spec.QueueConfig.MinBackoff != nil {
-				queueConfig = append(queueConfig, yaml.MapItem{Key: "min_backoff", Value: string(*spec.QueueConfig.MinBackoff)})
-			}
-
-			if spec.QueueConfig.MaxBackoff != nil {
-				queueConfig = append(queueConfig, yaml.MapItem{Key: "max_backoff", Value: string(*spec.QueueConfig.MaxBackoff)})
-			}
-
-			if spec.QueueConfig.RetryOnRateLimit {
-				queueConfig = cg.WithMinimumVersion("2.26.0").AppendMapItem(queueConfig, "retry_on_http_429", spec.QueueConfig.RetryOnRateLimit)
-			}
-
-			if spec.QueueConfig.SampleAgeLimit != nil {
-				queueConfig = cg.WithMinimumVersion("2.50.0").AppendMapItem(queueConfig, "sample_age_limit", string(*spec.QueueConfig.SampleAgeLimit))
-			}
-
-			cfg = append(cfg, yaml.MapItem{Key: "queue_config", Value: queueConfig})
-		}
-
-		if spec.MetadataConfig != nil {
-			var metadataConfig yaml.MapSlice
-			if ptr.Deref(spec.MessageVersion, "") == monitoringv1.RemoteWriteMessageVersion2_0 {
-				// Prometheus automatically turns off metadata sending when remote-write v2 is used.
-				metadataConfig = append(metadataConfig, yaml.MapItem{Key: "send", Value: false})
-			} else {
-				metadataConfig = append(metadataConfig, yaml.MapItem{Key: "send", Value: spec.MetadataConfig.Send})
-			}
-			if spec.MetadataConfig.SendInterval != "" {
-				metadataConfig = append(metadataConfig, yaml.MapItem{Key: "send_interval", Value: spec.MetadataConfig.SendInterval})
-			}
-			if spec.MetadataConfig.MaxSamplesPerSend != nil {
-				metadataConfig = cg.WithMinimumVersion("2.29.0").AppendMapItem(metadataConfig, "max_samples_per_send", *spec.MetadataConfig.MaxSamplesPerSend)
-			}
-
-			cfg = cg.WithMinimumVersion("2.23.0").AppendMapItem(cfg, "metadata_config", metadataConfig)
-		}
-
-		if spec.RoundRobinDNS != nil {
-			cfg = cg.WithMinimumVersion("3.1.0").AppendMapItem(cfg, "round_robin_dns", spec.RoundRobinDNS)
-		}
-
-		cfgs = append(cfgs, cfg)
+	for _, spec := range rws {
+		cfgs = append(cfgs, cg.generateRemoteWriteConfig(spec, s))
 	}
 
 	return yaml.MapItem{
 		Key:   "remote_write",
 		Value: cfgs,
 	}
+}
+
+// generateRemoteWriteConfig generates the configuration of a single remote write endpoint.
+func (cg *ConfigGenerator) generateRemoteWriteConfig(spec monitoringv1.RemoteWriteSpec, s assets.StoreGetter) yaml.MapSlice {
+	cfg := yaml.MapSlice{
+		{Key: "url", Value: spec.URL},
+	}
+
+	if spec.RemoteTimeout != nil {
+		cfg = append(cfg, yaml.MapItem{Key: "remote_timeout", Value: *spec.RemoteTimeout})
+	}
+
+	if len(spec.Headers) > 0 {
+		cfg = cg.WithMinimumVersion("2.15.0").AppendMapItem(cfg, "headers", stringMapToMapSlice(spec.Headers))
+	}
+
+	if ptr.Deref(spec.Name, "") != "" {
+		cfg = cg.WithMinimumVersion("2.15.0").AppendMapItem(cfg, "name", *spec.Name)
+	}
+
+	if spec.MessageVersion != nil {
+		cfg = cg.WithMinimumVersion("2.54.0").AppendMapItem(cfg, "protobuf_message", toProtobufMessageVersion(*spec.MessageVersion))
+	}
+
+	if spec.Mode != nil {
+		cfg = cg.WithMinimumVersion("3.17.0").AppendMapItem(cfg, "mode", toRemoteWriteMode(*spec.Mode))
+	}
+
+	if spec.SendExemplars != nil {
+		cfg = cg.WithMinimumVersion("2.27.0").AppendMapItem(cfg, "send_exemplars", spec.SendExemplars)
+	}
+
+	if spec.SendNativeHistograms != nil {
+		cfg = cg.WithMinimumVersion("2.40.0").AppendMapItem(cfg, "send_native_histograms", spec.SendNativeHistograms)
+	}
+
+	var relabelings []yaml.MapSlice
+	for _, c := range spec.WriteRelabelConfigs {
+		var relabeling yaml.MapSlice
+
+		if len(c.SourceLabels) > 0 {
+			relabeling = append(relabeling, yaml.MapItem{Key: "source_labels", Value: c.SourceLabels})
+		}
+
+		if c.Separator != nil {
+			relabeling = append(relabeling, yaml.MapItem{Key: "separator", Value: *c.Separator})
+		}
+
+		if c.TargetLabel != "" {
+			relabeling = append(relabeling, yaml.MapItem{Key: "target_label", Value: c.TargetLabel})
+		}
+
+		if c.Regex != nil {
+			relabeling = append(relabeling, yaml.MapItem{Key: "regex", Value: *c.Regex})
+		}
+
+		if c.Modulus != 0 {
+			relabeling = append(relabeling, yaml.MapItem{Key: "modulus", Value: c.Modulus})
+		}
+
+		if c.Replacement != nil {
+			relabeling = append(relabeling, yaml.MapItem{Key: "replacement", Value: *c.Replacement})
+		}
+
+		if c.Action != "" {
+			relabeling = append(relabeling, yaml.MapItem{Key: "action", Value: strings.ToLower(c.Action)})
+		}
+
+		relabelings = append(relabelings, relabeling)
+	}
+
+	if len(relabelings) > 0 {
+		cfg = append(cfg, yaml.MapItem{Key: "write_relabel_configs", Value: relabelings})
+	}
+
+	cfg = cg.addBasicAuthToYaml(cfg, s, spec.BasicAuth)
+
+	//nolint:staticcheck // Ignore SA1019 this field is marked as deprecated.
+	if spec.BearerToken != "" {
+		cg.logger.Warn("'bearerToken' is deprecated, use 'authorization' instead.")
+		cfg = append(cfg, yaml.MapItem{Key: "bearer_token", Value: spec.BearerToken})
+	}
+
+	//nolint:staticcheck // Ignore SA1019 this field is marked as deprecated.
+	if spec.BearerTokenFile != "" {
+		cg.logger.Debug("'bearerTokenFile' is deprecated, use 'authorization' instead.")
+		cfg = append(cfg, yaml.MapItem{Key: "bearer_token_file", Value: spec.BearerTokenFile})
+	}
+
+	cfg = cg.addOAuth2ToYaml(cfg, s, spec.OAuth2)
+
+	cfg = cg.addTLStoYaml(cfg, s, spec.TLSConfig)
+
+	cfg = cg.addAuthorizationToYaml(cfg, s, spec.Authorization)
+
+	cfg = cg.addProxyConfigtoYaml(cfg, s, spec.ProxyConfig)
+
+	cfg = cg.WithMinimumVersion("2.26.0").addSigv4ToYaml(cfg, "remoteWrite", s, spec.Sigv4)
+
+	if spec.AzureAD != nil {
+		azureAd := yaml.MapSlice{}
+
+		if spec.AzureAD.ManagedIdentity != nil {
+			managedIdentity := yaml.MapSlice{}
+			if clientID := ptr.Deref(spec.AzureAD.ManagedIdentity.ClientID, ""); clientID != "" {
+				managedIdentity = append(managedIdentity, yaml.MapItem{Key: "client_id", Value: clientID})
+			}
+			azureAd = append(azureAd, yaml.MapItem{Key: "managed_identity", Value: managedIdentity})
+		}
+
+		if spec.AzureAD.OAuth != nil {
+			b, err := s.GetSecretKey(spec.AzureAD.OAuth.ClientSecret)
+			if err != nil {
+				cg.logger.Error("invalid Azure OAuth client secret", "err", err)
+			} else {
+				azureAd = cg.WithMinimumVersion("2.48.0").AppendMapItem(azureAd, "oauth", yaml.MapSlice{
+					{Key: "client_id", Value: spec.AzureAD.OAuth.ClientID},
+					{Key: "client_secret", Value: string(b)},
+					{Key: "tenant_id", Value: spec.AzureAD.OAuth.TenantID},
+				})
+			}
+		}
+
+		if spec.AzureAD.SDK != nil {
+			azureAd = cg.WithMinimumVersion("2.52.0").AppendMapItem(
+				azureAd,
+				"sdk",
+				yaml.MapSlice{
+					{Key: "tenant_id", Value: ptr.Deref(spec.AzureAD.SDK.TenantID, "")},
+				})
+		}
+
+		if spec.AzureAD.WorkloadIdentity != nil {
+			workloadIdentityConfig := yaml.MapSlice{
+				{Key: "client_id", Value: spec.AzureAD.WorkloadIdentity.ClientID},
+				{Key: "tenant_id", Value: spec.AzureAD.WorkloadIdentity.TenantID},
+			}
+
+			azureAd = cg.WithMinimumVersion("3.7.0").AppendMapItem(azureAd, "workload_identity", workloadIdentityConfig)
+		}
+
+		if spec.AzureAD.Cloud != nil {
+			azureAd = append(azureAd, yaml.MapItem{Key: "cloud", Value: spec.AzureAD.Cloud})
+		}
+
+		if scope := ptr.Deref(spec.AzureAD.Scope, ""); scope != "" {
+			azureAd = cg.WithMinimumVersion("3.9.0").AppendMapItem(azureAd, "scope", scope)
+		}
+
+		cfg = cg.WithMinimumVersion("2.45.0").AppendMapItem(cfg, "azuread", azureAd)
+	}
+
+	if spec.GoogleIAM != nil {
+		googleIAM := yaml.MapSlice{}
+		if cred := spec.GoogleIAM.Credentials; cred != nil {
+			googleIAM = append(googleIAM, yaml.MapItem{Key: "credentials_file", Value: path.Join(cg.googleIAMDir, cred.Name, cred.Key)})
+		}
+
+		cfg = cg.WithMinimumVersion(GoogleIAMMinVersion).AppendMapItem(cfg, "google_iam", googleIAM)
+	}
+
+	if spec.FollowRedirects != nil {
+		cfg = cg.WithMinimumVersion("2.26.0").AppendMapItem(cfg, "follow_redirects", spec.FollowRedirects)
+	}
+
+	if spec.EnableHttp2 != nil {
+		cfg = cg.WithMinimumVersion("2.35.0").AppendMapItem(cfg, "enable_http2", *spec.EnableHttp2)
+	}
+
+	if spec.QueueConfig != nil {
+		queueConfig := yaml.MapSlice{}
+
+		if spec.QueueConfig.Capacity != int(0) {
+			queueConfig = append(queueConfig, yaml.MapItem{Key: "capacity", Value: spec.QueueConfig.Capacity})
+		}
+
+		minShards := defaultQueueMinShards
+		if spec.QueueConfig.MinShards != int(0) {
+			minShards = spec.QueueConfig.MinShards
+		}
+		queueConfig = cg.WithMinimumVersion("2.6.0").AppendMapItem(queueConfig, "min_shards", minShards)
+
+		maxShards := defaultQueueMaxShards
+		if spec.QueueConfig.MaxShards != int(0) {
+			maxShards = spec.QueueConfig.MaxShards
+		}
+		queueConfig = append(queueConfig, yaml.MapItem{Key: "max_shards", Value: maxShards})
+
+		if spec.QueueConfig.MaxSamplesPerSend != int(0) {
+			queueConfig = append(queueConfig, yaml.MapItem{Key: "max_samples_per_send", Value: spec.QueueConfig.MaxSamplesPerSend})
+		}
+
+		if spec.QueueConfig.BatchSendDeadline != nil {
+			queueConfig = append(queueConfig, yaml.MapItem{Key: "batch_send_deadline", Value: string(*spec.QueueConfig.BatchSendDeadline)})
+		}
+
+		if spec.QueueConfig.MaxRetries != int(0) {
+			queueConfig = cg.WithMaximumVersion("2.11.0").AppendMapItem(queueConfig, "max_retries", spec.QueueConfig.MaxRetries)
+		}
+
+		queueConfig = append(queueConfig, yaml.MapItem{Key: "min_backoff", Value: string(ptr.Deref(spec.QueueConfig.MinBackoff, defaultQueueMinBackoff))})
+
+		queueConfig = append(queueConfig, yaml.MapItem{Key: "max_backoff", Value: string(ptr.Deref(spec.QueueConfig.MaxBackoff, defaultQueueMaxBackoff))})
+
+		if spec.QueueConfig.RetryOnRateLimit {
+			queueConfig = cg.WithMinimumVersion("2.26.0").AppendMapItem(queueConfig, "retry_on_http_429", spec.QueueConfig.RetryOnRateLimit)
+		}
+
+		if spec.QueueConfig.SampleAgeLimit != nil {
+			queueConfig = cg.WithMinimumVersion("2.50.0").AppendMapItem(queueConfig, "sample_age_limit", string(*spec.QueueConfig.SampleAgeLimit))
+		}
+
+		if len(spec.QueueConfig.ShardByLabels) > 0 {
+			queueConfig = cg.WithMinimumVersion("3.17.0").AppendMapItem(queueConfig, "shard_by_labels", spec.QueueConfig.ShardByLabels)
+		}
+
+		cfg = append(cfg, yaml.MapItem{Key: "queue_config", Value: queueConfig})
+	}
+
+	if spec.MetadataConfig != nil {
+		var metadataConfig yaml.MapSlice
+		if ptr.Deref(spec.MessageVersion, "") == monitoringv1.RemoteWriteMessageVersion2_0 {
+			// Prometheus automatically turns off metadata sending when remote-write v2 is used.
+			metadataConfig = append(metadataConfig, yaml.MapItem{Key: "send", Value: false})
+		} else {
+			metadataConfig = append(metadataConfig, yaml.MapItem{Key: "send", Value: spec.MetadataConfig.Send})
+		}
+		if spec.MetadataConfig.SendInterval != "" {
+			metadataConfig = append(metadataConfig, yaml.MapItem{Key: "send_interval", Value: spec.MetadataConfig.SendInterval})
+		}
+		if spec.MetadataConfig.MaxSamplesPerSend != nil {
+			metadataConfig = cg.WithMinimumVersion("2.29.0").AppendMapItem(metadataConfig, "max_samples_per_send", *spec.MetadataConfig.MaxSamplesPerSend)
+		}
+
+		cfg = cg.WithMinimumVersion("2.23.0").AppendMapItem(cfg, "metadata_config", metadataConfig)
+	}
+
+	if spec.RoundRobinDNS != nil {
+		cfg = cg.WithMinimumVersion("3.1.0").AppendMapItem(cfg, "round_robin_dns", spec.RoundRobinDNS)
+	}
+
+	return cfg
 }
 
 func (cg *ConfigGenerator) appendScrapeIntervals(slice yaml.MapSlice) yaml.MapSlice {
@@ -3143,18 +3235,27 @@ func (cg *ConfigGenerator) appendScrapeIntervals(slice yaml.MapSlice) yaml.MapSl
 }
 
 func (cg *ConfigGenerator) appendRuntime(slice yaml.MapSlice) yaml.MapSlice {
-	runtime := cg.prom.GetCommonPrometheusFields().Runtime
-	if runtime == nil {
+	commonFields := cg.prom.GetCommonPrometheusFields()
+	runtime := commonFields.Runtime
+	logLevelIsSet := commonFields.LogLevel != ""
+	supportsLogLevelRuntime := cg.WithMinimumVersion("3.15.0").IsCompatible()
+	if runtime == nil && (!logLevelIsSet || !supportsLogLevelRuntime) {
 		return slice
 	}
 	if !cg.WithMinimumVersion("2.53.0").IsCompatible() {
-		cg.Warn("runtime")
+		if runtime != nil {
+			cg.Warn("runtime")
+		}
 		return slice
 	}
 
 	var runtimeSlice yaml.MapSlice
-	if runtime.GoGC != nil {
+	if runtime != nil && runtime.GoGC != nil {
 		runtimeSlice = append(runtimeSlice, yaml.MapItem{Key: "gogc", Value: *runtime.GoGC})
+	}
+
+	if logLevelIsSet && supportsLogLevelRuntime {
+		runtimeSlice = append(runtimeSlice, yaml.MapItem{Key: "log_level", Value: commonFields.LogLevel})
 	}
 
 	return cg.AppendMapItem(slice, "runtime", runtimeSlice)
@@ -3252,7 +3353,6 @@ func (cg *ConfigGenerator) appendServiceMonitorConfigs(
 	apiserverConfig *monitoringv1.APIServerConfig,
 	store *assets.StoreBuilder,
 	shards int32) []yaml.MapSlice {
-
 	for _, identifier := range sortutil.SortedKeys(serviceMonitors) {
 		for i, ep := range serviceMonitors[identifier].Spec.Endpoints {
 			slices = append(slices,
@@ -3275,7 +3375,6 @@ func (cg *ConfigGenerator) appendPodMonitorConfigs(
 	apiserverConfig *monitoringv1.APIServerConfig,
 	store *assets.StoreBuilder,
 	shards int32) []yaml.MapSlice {
-
 	for _, identifier := range sortutil.SortedKeys(podMonitors) {
 		for i, ep := range podMonitors[identifier].Spec.PodMetricsEndpoints {
 			slices = append(slices,
@@ -3298,7 +3397,6 @@ func (cg *ConfigGenerator) appendProbeConfigs(
 	apiserverConfig *monitoringv1.APIServerConfig,
 	store *assets.StoreBuilder,
 	shards int32) []yaml.MapSlice {
-
 	for _, identifier := range sortutil.SortedKeys(probes) {
 		slices = append(slices,
 			cg.WithKeyVals("probe", identifier).generateProbeConfig(
@@ -3324,10 +3422,7 @@ func (cg *ConfigGenerator) appendAdditionalScrapeConfigs(scrapeConfigs []yaml.Ma
 
 // GenerateAgentConfiguration creates a serialized YAML representation of a Prometheus Agent configuration using the provided resources.
 func (cg *ConfigGenerator) GenerateAgentConfiguration(
-	sMons map[string]*monitoringv1.ServiceMonitor,
-	pMons map[string]*monitoringv1.PodMonitor,
-	probes map[string]*monitoringv1.Probe,
-	sCons map[string]*monitoringv1alpha1.ScrapeConfig,
+	resources ConfigResources,
 	store *assets.StoreBuilder,
 	additionalScrapeConfigs []byte,
 ) ([]byte, error) {
@@ -3355,7 +3450,7 @@ func (cg *ConfigGenerator) GenerateAgentConfiguration(
 		shards          = shardsNumber(cg.prom)
 	)
 
-	scrapeConfigs = cg.appendPodMonitorConfigs(scrapeConfigs, pMons, apiserverConfig, store, shards)
+	scrapeConfigs = cg.appendPodMonitorConfigs(scrapeConfigs, resources.PodMonitors, apiserverConfig, store, shards)
 	scrapeConfigs, err := cg.appendAdditionalScrapeConfigs(scrapeConfigs, additionalScrapeConfigs, shards)
 	if err != nil {
 		return nil, fmt.Errorf("generate additional scrape configs: %w", err)
@@ -3363,9 +3458,9 @@ func (cg *ConfigGenerator) GenerateAgentConfiguration(
 
 	// Currently, DaemonSet mode doesn't support these.
 	if !cg.daemonSet {
-		scrapeConfigs = cg.appendServiceMonitorConfigs(scrapeConfigs, sMons, apiserverConfig, store, shards)
-		scrapeConfigs = cg.appendProbeConfigs(scrapeConfigs, probes, apiserverConfig, store, shards)
-		scrapeConfigs, err = cg.appendScrapeConfigs(scrapeConfigs, sCons, store, shards)
+		scrapeConfigs = cg.appendServiceMonitorConfigs(scrapeConfigs, resources.ServiceMonitors, apiserverConfig, store, shards)
+		scrapeConfigs = cg.appendProbeConfigs(scrapeConfigs, resources.Probes, apiserverConfig, store, shards)
+		scrapeConfigs, err = cg.appendScrapeConfigs(scrapeConfigs, resources.ScrapeConfigs, store, shards)
 		if err != nil {
 			return nil, fmt.Errorf("generate scrape configs: %w", err)
 		}
@@ -3450,7 +3545,6 @@ func (cg *ConfigGenerator) appendScrapeConfigs(
 	scrapeConfigs map[string]*monitoringv1alpha1.ScrapeConfig,
 	store *assets.StoreBuilder,
 	shards int32) ([]yaml.MapSlice, error) {
-
 	for _, identifier := range sortutil.SortedKeys(scrapeConfigs) {
 		cfgGenerator := cg.WithKeyVals("scrapeconfig", identifier)
 		scrapeConfig, err := cfgGenerator.generateScrapeConfig(scrapeConfigs[identifier], store.ForNamespace(scrapeConfigs[identifier].GetNamespace()), shards)
@@ -3532,6 +3626,7 @@ func (cg *ConfigGenerator) generateScrapeConfig(
 	}
 
 	cfg = cg.addScrapeProtocols(cfg, sc.Spec.ScrapeProtocols)
+	cfg = cg.addExtraScrapeMetrics(cfg, sc.Spec.ExtraScrapeMetrics)
 	cfg = cg.addFallbackScrapeProtocol(cfg, mergeFallbackScrapeProtocolWithScrapeClass(sc.Spec.FallbackScrapeProtocol, scrapeClass))
 
 	if sc.Spec.Scheme != nil {
@@ -3942,7 +4037,6 @@ func (cg *ConfigGenerator) generateScrapeConfig(
 			}
 
 			if config.AccessKey != nil && config.SecretKey != nil {
-
 				value, err := s.GetSecretKey(*config.AccessKey)
 				if err != nil {
 					return cfg, fmt.Errorf("failed to get %s access key %s: %w", config.AccessKey.Name, jobName, err)
@@ -4017,12 +4111,10 @@ func (cg *ConfigGenerator) generateScrapeConfig(
 			configs[i] = cg.addProxyConfigtoYaml(configs[i], s, config.ProxyConfig)
 
 			if config.Environment != nil {
-				configs[i] = []yaml.MapItem{
-					{
-						Key:   "environment",
-						Value: config.Environment,
-					},
-				}
+				configs[i] = append(configs[i], yaml.MapItem{
+					Key:   "environment",
+					Value: config.Environment,
+				})
 			}
 
 			if config.AuthenticationMethod != nil {
@@ -4085,6 +4177,18 @@ func (cg *ConfigGenerator) generateScrapeConfig(
 					Key:   "port",
 					Value: config.Port,
 				})
+			}
+
+			if config.FollowRedirects != nil {
+				configs[i] = cg.AppendMapItem(configs[i], "follow_redirects", config.FollowRedirects)
+			}
+
+			if config.EnableHTTP2 != nil {
+				configs[i] = cg.AppendMapItem(configs[i], "enable_http2", config.EnableHTTP2)
+			}
+
+			if config.TLSConfig != nil {
+				configs[i] = cg.addSafeTLStoYaml(configs[i], s, config.TLSConfig)
 			}
 		}
 		cfg = append(cfg, yaml.MapItem{
@@ -4485,7 +4589,6 @@ func (cg *ConfigGenerator) generateScrapeConfig(
 					Value: config.EnableHTTP2,
 				})
 			}
-
 		}
 		cfg = append(cfg, yaml.MapItem{
 			Key:   "docker_sd_configs",
@@ -4545,14 +4648,12 @@ func (cg *ConfigGenerator) generateScrapeConfig(
 					Value: config.FollowRedirects,
 				})
 			}
-
 		}
 
 		cfg = append(cfg, yaml.MapItem{
 			Key:   "linode_sd_configs",
 			Value: configs,
 		})
-
 	}
 
 	// HetznerSDConfig
@@ -4731,7 +4832,6 @@ func (cg *ConfigGenerator) generateScrapeConfig(
 					Value: config.EnableHTTP2,
 				})
 			}
-
 		}
 		cfg = append(cfg, yaml.MapItem{
 			Key:   "dockerswarm_sd_configs",
@@ -4839,7 +4939,6 @@ func (cg *ConfigGenerator) generateScrapeConfig(
 			}
 
 			if config.AccessKey != nil && config.SecretKey != nil {
-
 				value, err := s.GetSecretKey(*config.AccessKey)
 				if err != nil {
 					return cfg, fmt.Errorf("failed to get %s access key %s: %w", config.AccessKey.Name, jobName, err)
@@ -5312,6 +5411,23 @@ func (cg *ConfigGenerator) appendNameEscapingScheme(cfg yaml.MapSlice, nameEscap
 	return cfg
 }
 
+func (cg *ConfigGenerator) appendExtraScrapeMetrics(cfg yaml.MapSlice) yaml.MapSlice {
+	cpf := cg.prom.GetCommonPrometheusFields()
+
+	if !ptr.Deref(cpf.ExtraScrapeMetrics, false) {
+		return cfg
+	}
+
+	// Don't use WithMinimumVersion() to avoid the warning log: versions
+	// >= v2.32.0 and < v3.10.0 honor the setting through the
+	// extra-scrape-metrics feature flag injected in BuildCommonPrometheusArgs.
+	if cg.Version().LT(semver.MustParse("3.10.0")) {
+		return cfg
+	}
+
+	return cg.AppendMapItem(cfg, "extra_scrape_metrics", *cpf.ExtraScrapeMetrics)
+}
+
 func (cg *ConfigGenerator) appendConvertClassicHistogramsToNHCB(cfg yaml.MapSlice) yaml.MapSlice {
 	cpf := cg.prom.GetCommonPrometheusFields()
 
@@ -5420,6 +5536,7 @@ func (cg *ConfigGenerator) buildGlobalConfig() yaml.MapSlice {
 	cfg = cg.appendConvertClassicHistogramsToNHCB(cfg)
 	cfg = cg.appendConvertScrapeClassicHistograms(cfg)
 	cfg = cg.appendScrapeNativeHistograms(cfg)
+	cfg = cg.appendExtraScrapeMetrics(cfg)
 
 	return cfg
 }

@@ -17,14 +17,17 @@ package prometheus
 import (
 	"bytes"
 	"fmt"
+	"maps"
 	"net/url"
 	"path"
 	"path/filepath"
+	"slices"
 
 	corev1 "k8s.io/api/core/v1"
 	"k8s.io/apimachinery/pkg/api/resource"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 	"k8s.io/apimachinery/pkg/util/intstr"
+	"k8s.io/apimachinery/pkg/util/sets"
 	"k8s.io/utils/ptr"
 
 	monitoringv1 "github.com/prometheus-operator/prometheus-operator/pkg/apis/monitoring/v1"
@@ -44,6 +47,8 @@ const (
 	// It is here at the moment because promcfg uses it, and moving as is will cause import cycle error.
 	// nolint:godoclint
 	RulesDir               = "/etc/prometheus/rules"
+	GoogleIAMDir           = "/etc/prometheus/google-iam"
+	GoogleIAMMinVersion    = "2.55.0"
 	secretsDir             = "/etc/prometheus/secrets/"
 	configmapsDir          = "/etc/prometheus/configmaps/"
 	ConfigFilename         = "prometheus.yaml.gz"
@@ -126,6 +131,39 @@ func shardsNumber(
 	}
 
 	return *cpf.Shards
+}
+
+// UnbalancedTopologyShardingMessage returns true and a warning message when the
+// resource uses topology sharding with a number of shards that isn't a multiple
+// of the number of topology zones. In that case, shard indices wrap around and
+// some targets end up being scraped by more than one shard, resulting in
+// duplicated samples. It returns false and an empty string otherwise.
+//
+// Callers are expected to only invoke it when the PrometheusTopologySharding
+// feature gate is enabled.
+func UnbalancedTopologyShardingMessage(p monitoringv1.PrometheusInterface) (bool, string) {
+	ss := p.GetCommonPrometheusFields().ShardingStrategy
+	if ss == nil ||
+		ss.Mode == nil ||
+		*ss.Mode != monitoringv1.TopologyShardingStrategyMode ||
+		ss.Topology == nil {
+		return false, ""
+	}
+
+	numZones := int32(len(ss.Topology.Values))
+	if numZones == 0 {
+		return false, ""
+	}
+
+	shards := shardsNumber(p)
+	if shards%numZones == 0 {
+		return false, ""
+	}
+
+	return true, fmt.Sprintf(
+		"the number of shards (%d) isn't a multiple of the number of topology zones (%d); some targets will be scraped by more than one shard, resulting in duplicated samples",
+		shards, numZones,
+	)
 }
 
 // ReplicasNumberPtr returns a ptr to the normalized number of replicas.
@@ -213,7 +251,7 @@ func Prefix(p monitoringv1.PrometheusInterface) string {
 	}
 }
 
-// SubPathForStorage is stil here because promcfg still uses it.
+// SubPathForStorage is still here because promcfg still uses it.
 func SubPathForStorage(s *monitoringv1.StorageSpec) string {
 	//nolint:staticcheck // Ignore SA1019 this field is marked as deprecated.
 	if s == nil || s.DisableMountSubPath {
@@ -349,6 +387,65 @@ func BuildCommonVolumes(p monitoringv1.PrometheusInterface, tlsSecrets *operator
 	return volumes, promVolumeMounts, nil
 }
 
+// BuildGoogleIAMVolumes returns read-only Secret volumes and volume mounts for
+// GoogleIAM credentials referenced by remote-write configurations.
+// Secrets are deduplicated by name and mounted without subPath so kubelet
+// propagates Secret updates in place.
+func BuildGoogleIAMVolumes(rws []monitoringv1.RemoteWriteSpec, mountDir string) ([]corev1.Volume, []corev1.VolumeMount, error) {
+	secretKeys := map[string]sets.Set[string]{}
+	for _, rw := range rws {
+		if rw.GoogleIAM == nil || rw.GoogleIAM.Credentials == nil {
+			continue
+		}
+		cred := rw.GoogleIAM.Credentials
+		if secretKeys[cred.Name] == nil {
+			secretKeys[cred.Name] = sets.New[string]()
+		}
+		secretKeys[cred.Name].Insert(cred.Key)
+	}
+
+	if len(secretKeys) == 0 {
+		return nil, nil, nil
+	}
+
+	rn := k8s.NewResourceNamerWithPrefix("google-iam")
+	volumes := make([]corev1.Volume, 0, len(secretKeys))
+	mounts := make([]corev1.VolumeMount, 0, len(secretKeys))
+
+	for _, secretName := range slices.Sorted(maps.Keys(secretKeys)) {
+		volName, err := rn.UniqueDNS1123Label(secretName)
+		if err != nil {
+			return nil, nil, err
+		}
+
+		keys := sets.List(secretKeys[secretName])
+		items := make([]corev1.KeyToPath, 0, len(keys))
+		for _, k := range keys {
+			items = append(items, corev1.KeyToPath{
+				Key:  k,
+				Path: k,
+			})
+		}
+
+		volumes = append(volumes, corev1.Volume{
+			Name: volName,
+			VolumeSource: corev1.VolumeSource{
+				Secret: &corev1.SecretVolumeSource{
+					SecretName: secretName,
+					Items:      items,
+				},
+			},
+		})
+		mounts = append(mounts, corev1.VolumeMount{
+			Name:      volName,
+			ReadOnly:  true,
+			MountPath: path.Join(mountDir, secretName),
+		})
+	}
+
+	return volumes, mounts, nil
+}
+
 func VolumeClaimName(p monitoringv1.PrometheusInterface, cpf monitoringv1.CommonPrometheusFields) string {
 	volName := VolumeName(p)
 	if cpf.Storage != nil {
@@ -426,7 +523,6 @@ func ShareProcessNamespace(p monitoringv1.PrometheusInterface) *bool {
 }
 
 func MakeK8sTopologySpreadConstraint(selectorLabels map[string]string, tscs []monitoringv1.TopologySpreadConstraint) []corev1.TopologySpreadConstraint {
-
 	coreTscs := make([]corev1.TopologySpreadConstraint, 0, len(tscs))
 
 	for _, tsc := range tscs {

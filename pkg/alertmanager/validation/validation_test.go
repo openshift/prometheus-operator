@@ -121,3 +121,48 @@ func TestValidateSecretUrl(t *testing.T) {
 		})
 	}
 }
+
+func TestValidateTemplateURL(t *testing.T) {
+	for _, tc := range []struct {
+		name string
+		url  string
+		err  bool
+	}{
+		{
+			name: "plain URL",
+			url:  "https://example.com",
+		},
+		{
+			name: "invalid URL",
+			url:  "not-a-valid-url",
+			err:  true,
+		},
+		{
+			name: "template with field access",
+			url:  `{{ .CommonAnnotations.client }}`,
+		},
+		// URL templates are parsed with a bare text/template, matching
+		// Alertmanager's own load-time parse which rejects templates calling
+		// Alertmanager functions (see
+		// https://github.com/prometheus/alertmanager/issues/5777).
+		{
+			name: "template with toUpper",
+			url:  `https://example.com/{{ .CommonLabels.namespace | toUpper }}`,
+			err:  true,
+		},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			err := ValidateTemplateURL(tc.url)
+			if tc.err {
+				if err == nil {
+					t.Fatal("expected error but got none")
+				}
+				return
+			}
+
+			if err != nil {
+				t.Fatalf("expected no error but got: %s", err)
+			}
+		})
+	}
+}
