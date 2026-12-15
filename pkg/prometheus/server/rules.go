@@ -22,6 +22,7 @@ import (
 
 	"github.com/prometheus/prometheus/promql/parser"
 	"k8s.io/apimachinery/pkg/labels"
+	"k8s.io/utils/ptr"
 
 	"github.com/prometheus-operator/prometheus-operator/pkg/apis/monitoring"
 	monitoringv1 "github.com/prometheus-operator/prometheus-operator/pkg/apis/monitoring/v1"
@@ -60,12 +61,10 @@ func (c *Operator) selectPrometheusRules(p *monitoringv1.Prometheus, logger *slo
 		switch f {
 		case "promql-experimental-functions":
 			parserOptions.EnableExperimentalFunctions = true
-		case "promql-duration-expr":
-			parserOptions.ExperimentalDurationExpr = true
-		case "promql-extended-range-selectors":
-			parserOptions.EnableExtendedRangeSelectors = true
 		case "promql-binop-fill-modifiers":
 			parserOptions.EnableBinopFillModifiers = true
+		case "promql-unquoted-utf8-names":
+			parserOptions.EnableUnquotedUTF8Names = true
 		}
 	}
 
@@ -97,7 +96,6 @@ func (c *Operator) selectPrometheusRules(p *monitoringv1.Prometheus, logger *slo
 }
 
 func (c *Operator) createOrUpdateRuleConfigMaps(ctx context.Context, p *monitoringv1.Prometheus, rules operator.PrometheusRuleSelection, logger *slog.Logger) ([]string, error) {
-
 	// Update the corresponding ConfigMap resources.
 	prs := operator.NewPrometheusRuleSyncer(
 		logger,
@@ -116,5 +114,5 @@ func (c *Operator) createOrUpdateRuleConfigMaps(ctx context.Context, p *monitori
 		return nil, fmt.Errorf("synchronizing PrometheusRules failed: %w", err)
 	}
 
-	return prs.AppendConfigMapNames(configMapNames, 3), nil
+	return prs.AppendConfigMapNames(configMapNames, int(ptr.Deref(p.Spec.RuleConfigMapsMinimumCount, 3))), nil
 }

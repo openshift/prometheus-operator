@@ -16,6 +16,7 @@ package alertmanager
 
 import (
 	"github.com/prometheus/alertmanager/config"
+	"github.com/prometheus/alertmanager/config/common"
 	commoncfg "github.com/prometheus/common/config"
 	"github.com/prometheus/common/model"
 )
@@ -45,7 +46,7 @@ type globalConfig struct {
 
 	SMTPFrom                 string          `yaml:"smtp_from,omitempty"`
 	SMTPHello                string          `yaml:"smtp_hello,omitempty"`
-	SMTPSmarthost            config.HostPort `yaml:"smtp_smarthost,omitempty"`
+	SMTPSmarthost            common.HostPort `yaml:"smtp_smarthost,omitempty"`
 	SMTPAuthUsername         string          `yaml:"smtp_auth_username,omitempty"`
 	SMTPAuthPassword         string          `yaml:"smtp_auth_password,omitempty"`
 	SMTPAuthPasswordFile     string          `yaml:"smtp_auth_password_file,omitempty"`
@@ -100,6 +101,7 @@ type route struct {
 	RepeatInterval      string            `yaml:"repeat_interval,omitempty"`
 	MuteTimeIntervals   []string          `yaml:"mute_time_intervals,omitempty"`
 	ActiveTimeIntervals []string          `yaml:"active_time_intervals,omitempty"`
+	Labels              map[string]string `yaml:"labels,omitempty"`
 }
 
 type inhibitRule struct {
@@ -201,35 +203,36 @@ type weChatConfig struct {
 }
 
 type slackConfig struct {
-	VSendResolved *bool             `yaml:"send_resolved,omitempty"`
-	HTTPConfig    *httpClientConfig `yaml:"http_config,omitempty"`
-	APIURL        string            `yaml:"api_url,omitempty"`
-	APIURLFile    string            `yaml:"api_url_file,omitempty"`
-	AppToken      string            `yaml:"app_token,omitempty"`
-	AppTokenFile  string            `yaml:"app_token_file,omitempty"`
-	AppURL        string            `yaml:"app_url,omitempty"`
-	Channel       string            `yaml:"channel,omitempty"`
-	Username      string            `yaml:"username,omitempty"`
-	Color         string            `yaml:"color,omitempty"`
-	Title         string            `yaml:"title,omitempty"`
-	TitleLink     string            `yaml:"title_link,omitempty"`
-	Pretext       string            `yaml:"pretext,omitempty"`
-	Text          string            `yaml:"text,omitempty"`
-	Fields        []slackField      `yaml:"fields,omitempty"`
-	ShortFields   bool              `yaml:"short_fields,omitempty"`
-	Footer        string            `yaml:"footer,omitempty"`
-	Fallback      string            `yaml:"fallback,omitempty"`
-	CallbackID    string            `yaml:"callback_id,omitempty"`
-	IconEmoji     string            `yaml:"icon_emoji,omitempty"`
-	IconURL       string            `yaml:"icon_url,omitempty"`
-	ImageURL      string            `yaml:"image_url,omitempty"`
-	ThumbURL      string            `yaml:"thumb_url,omitempty"`
-	LinkNames     bool              `yaml:"link_names,omitempty"`
-	MrkdwnIn      []string          `yaml:"mrkdwn_in,omitempty"`
-	Actions       []slackAction     `yaml:"actions,omitempty"`
-	Timeout       *model.Duration   `yaml:"timeout,omitempty"`
-	MessageText   string            `yaml:"message_text,omitempty"`
-	UpdateMessage *bool             `yaml:"update_message,omitempty"`
+	VSendResolved       *bool             `yaml:"send_resolved,omitempty"`
+	HTTPConfig          *httpClientConfig `yaml:"http_config,omitempty"`
+	APIURL              string            `yaml:"api_url,omitempty"`
+	APIURLFile          string            `yaml:"api_url_file,omitempty"`
+	AppToken            string            `yaml:"app_token,omitempty"`
+	AppTokenFile        string            `yaml:"app_token_file,omitempty"`
+	AppURL              string            `yaml:"app_url,omitempty"`
+	Channel             string            `yaml:"channel,omitempty"`
+	Username            string            `yaml:"username,omitempty"`
+	Color               string            `yaml:"color,omitempty"`
+	Title               string            `yaml:"title,omitempty"`
+	TitleLink           string            `yaml:"title_link,omitempty"`
+	Pretext             string            `yaml:"pretext,omitempty"`
+	Text                string            `yaml:"text,omitempty"`
+	Fields              []slackField      `yaml:"fields,omitempty"`
+	ShortFields         bool              `yaml:"short_fields,omitempty"`
+	Footer              string            `yaml:"footer,omitempty"`
+	Fallback            string            `yaml:"fallback,omitempty"`
+	CallbackID          string            `yaml:"callback_id,omitempty"`
+	IconEmoji           string            `yaml:"icon_emoji,omitempty"`
+	IconURL             string            `yaml:"icon_url,omitempty"`
+	ImageURL            string            `yaml:"image_url,omitempty"`
+	ThumbURL            string            `yaml:"thumb_url,omitempty"`
+	LinkNames           bool              `yaml:"link_names,omitempty"`
+	MrkdwnIn            []string          `yaml:"mrkdwn_in,omitempty"`
+	Actions             []slackAction     `yaml:"actions,omitempty"`
+	Timeout             *model.Duration   `yaml:"timeout,omitempty"`
+	MessageText         string            `yaml:"message_text,omitempty"`
+	UpdateMessage       *bool             `yaml:"update_message,omitempty"`
+	PostUpdatesToThread *bool             `yaml:"post_updates_to_thread,omitempty"`
 }
 
 type httpClientConfig struct {
@@ -332,7 +335,7 @@ type emailConfig struct {
 	To               string                `yaml:"to,omitempty"`
 	From             string                `yaml:"from,omitempty"`
 	Hello            string                `yaml:"hello,omitempty"`
-	Smarthost        config.HostPort       `yaml:"smarthost,omitempty"`
+	Smarthost        common.HostPort       `yaml:"smarthost,omitempty"`
 	AuthUsername     string                `yaml:"auth_username,omitempty"`
 	AuthPassword     string                `yaml:"auth_password,omitempty"`
 	AuthPasswordFile string                `yaml:"auth_password_file,omitempty"`
@@ -400,6 +403,7 @@ type telegramConfig struct {
 	DisableNotifications bool              `yaml:"disable_notifications,omitempty"`
 	ParseMode            string            `yaml:"parse_mode,omitempty"`
 	HTTPConfig           *httpClientConfig `yaml:"http_config,omitempty"`
+	Timeout              *model.Duration   `yaml:"timeout,omitempty"`
 }
 
 type discordConfig struct {
@@ -492,10 +496,10 @@ type rocketchatAttachmentAction struct {
 	Text               string `yaml:"text,omitempty"`
 	URL                string `yaml:"url,omitempty"`
 	ImageURL           string `yaml:"image_url,omitempty"`
-	IsWebView          bool   `yaml:"is_webview"`
+	IsWebView          bool   `yaml:"is_webview,omitempty"`
 	WebviewHeightRatio string `yaml:"webview_height_ratio,omitempty"`
 	Msg                string `yaml:"msg,omitempty"`
-	MsgInChatWindow    bool   `yaml:"msg_in_chat_window"`
+	MsgInChatWindow    bool   `yaml:"msg_in_chat_window,omitempty"`
 	MsgProcessingType  string `yaml:"msg_processing_type,omitempty"`
 }
 
@@ -521,6 +525,7 @@ type rocketChatConfig struct {
 	ThumbURL    string                        `yaml:"thumb_url,omitempty"`
 	LinkNames   bool                          `yaml:"link_names"`
 	Actions     []*rocketchatAttachmentAction `yaml:"actions,omitempty"`
+	MessageText string                        `yaml:"message_text,omitempty"`
 }
 
 type mattermostConfig struct {
@@ -593,6 +598,7 @@ type incidentioConfig struct {
 	AlertSourceTokenFile string            `yaml:"alert_source_token_file,omitempty"`
 	MaxAlerts            *int32            `yaml:"max_alerts,omitempty"`
 	Timeout              *model.Duration   `yaml:"timeout,omitempty"`
+	Metadata             map[string]string `yaml:"metadata,omitempty"`
 }
 
 type timeInterval config.TimeInterval

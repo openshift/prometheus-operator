@@ -23,7 +23,6 @@ import (
 	corev1 "k8s.io/api/core/v1"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 	"k8s.io/apimachinery/pkg/labels"
-	"k8s.io/utils/ptr"
 
 	monitoringv1 "github.com/prometheus-operator/prometheus-operator/pkg/apis/monitoring/v1"
 )
@@ -112,23 +111,23 @@ func TestBuildCommonPrometheusArgsWithRemoteWriteMessageV2(t *testing.T) {
 		},
 		{
 			version:        "v2.53.0",
-			messageVersion: ptr.To(monitoringv1.RemoteWriteMessageVersion2_0),
+			messageVersion: new(monitoringv1.RemoteWriteMessageVersion2_0),
 		},
 		{
 			version: "v2.54.0",
 		},
 		{
 			version:        "v2.54.0",
-			messageVersion: ptr.To(monitoringv1.RemoteWriteMessageVersion1_0),
+			messageVersion: new(monitoringv1.RemoteWriteMessageVersion1_0),
 		},
 		{
 			version:         "v2.54.0",
-			messageVersion:  ptr.To(monitoringv1.RemoteWriteMessageVersion2_0),
+			messageVersion:  new(monitoringv1.RemoteWriteMessageVersion2_0),
 			expectedPresent: true,
 		},
 		{
 			version:         "v3.4.0",
-			messageVersion:  ptr.To(monitoringv1.RemoteWriteMessageVersion2_0),
+			messageVersion:  new(monitoringv1.RemoteWriteMessageVersion2_0),
 			expectedPresent: false,
 		},
 	} {
@@ -323,7 +322,7 @@ func TestNodeSelectorWithTopologyZone(t *testing.T) {
 			name:         "Topology mode with no values returns original selector",
 			nodeSelector: map[string]string{"foo": "bar"},
 			shardingStrategy: &monitoringv1.ShardingStrategy{
-				Mode:     ptr.To(monitoringv1.AddressShardingStrategyMode),
+				Mode:     new(monitoringv1.AddressShardingStrategyMode),
 				Topology: &monitoringv1.TopologyShardingStrategy{Values: []string{"zone-a", "zone-b"}},
 			},
 			prometheusTopologySharding: true,
@@ -426,6 +425,101 @@ func TestNodeSelectorWithTopologyZone(t *testing.T) {
 			require.NoError(t, err)
 			got := cg.NodeSelectorWithTopologyZone(tc.shardIndex)
 			require.Equal(t, tc.expectedSelector, got)
+		})
+	}
+}
+
+func TestUnbalancedTopologyShardingMessage(t *testing.T) {
+	topologyMode := monitoringv1.TopologyShardingStrategyMode
+
+	for _, tc := range []struct {
+		name             string
+		shards           *int32
+		shardingStrategy *monitoringv1.ShardingStrategy
+		expectedWarn     bool
+	}{
+		{
+			name:             "no sharding strategy",
+			shards:           new(int32(3)),
+			shardingStrategy: nil,
+			expectedWarn:     false,
+		},
+		{
+			name:   "address mode is never unbalanced",
+			shards: new(int32(3)),
+			shardingStrategy: &monitoringv1.ShardingStrategy{
+				Mode:     new(monitoringv1.AddressShardingStrategyMode),
+				Topology: &monitoringv1.TopologyShardingStrategy{Values: []string{"zone-a", "zone-b"}},
+			},
+			expectedWarn: false,
+		},
+		{
+			name:   "shards is a multiple of the number of zones",
+			shards: new(int32(4)),
+			shardingStrategy: &monitoringv1.ShardingStrategy{
+				Mode:     new(topologyMode),
+				Topology: &monitoringv1.TopologyShardingStrategy{Values: []string{"zone-a", "zone-b"}},
+			},
+			expectedWarn: false,
+		},
+		{
+			name:   "shards equals the number of zones",
+			shards: new(int32(3)),
+			shardingStrategy: &monitoringv1.ShardingStrategy{
+				Mode:     new(topologyMode),
+				Topology: &monitoringv1.TopologyShardingStrategy{Values: []string{"zone-a", "zone-b", "zone-c"}},
+			},
+			expectedWarn: false,
+		},
+		{
+			name:   "shards isn't a multiple of the number of zones",
+			shards: new(int32(10)),
+			shardingStrategy: &monitoringv1.ShardingStrategy{
+				Mode:     new(topologyMode),
+				Topology: &monitoringv1.TopologyShardingStrategy{Values: []string{"zone-a", "zone-b", "zone-c"}},
+			},
+			expectedWarn: true,
+		},
+		{
+			// nil shards normalizes to 1 which isn't a multiple of 2 zones.
+			name:   "nil shards with more than one zone",
+			shards: nil,
+			shardingStrategy: &monitoringv1.ShardingStrategy{
+				Mode:     new(topologyMode),
+				Topology: &monitoringv1.TopologyShardingStrategy{Values: []string{"zone-a", "zone-b"}},
+			},
+			expectedWarn: true,
+		},
+		{
+			// This case isn't possible in practice because the API enforces
+			// that topology is only set when mode is Topology.
+			name:   "topology mode with no values",
+			shards: new(int32(3)),
+			shardingStrategy: &monitoringv1.ShardingStrategy{
+				Mode:     new(topologyMode),
+				Topology: &monitoringv1.TopologyShardingStrategy{Values: []string{}},
+			},
+			expectedWarn: false,
+		},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			p := &monitoringv1.Prometheus{
+				ObjectMeta: metav1.ObjectMeta{Name: "test", Namespace: "test"},
+				Spec: monitoringv1.PrometheusSpec{
+					CommonPrometheusFields: monitoringv1.CommonPrometheusFields{
+						Shards:           tc.shards,
+						ShardingStrategy: tc.shardingStrategy,
+					},
+				},
+			}
+
+			ok, msg := UnbalancedTopologyShardingMessage(p)
+			require.Equal(t, tc.expectedWarn, ok)
+			if tc.expectedWarn {
+				require.NotEmpty(t, msg)
+			} else {
+				require.Empty(t, msg)
+			}
 		})
 	}
 }

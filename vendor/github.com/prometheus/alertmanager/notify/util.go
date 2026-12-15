@@ -23,14 +23,16 @@ import (
 	"net/http"
 	"net/url"
 	"slices"
+	"strconv"
 	"strings"
+	"time"
 
 	commoncfg "github.com/prometheus/common/config"
 	"github.com/prometheus/common/version"
 
+	"github.com/prometheus/alertmanager/alert"
 	"github.com/prometheus/alertmanager/template"
 	"github.com/prometheus/alertmanager/tracing"
-	"github.com/prometheus/alertmanager/types"
 )
 
 // truncationMarker is the character used to represent a truncation.
@@ -135,8 +137,11 @@ func TruncateInBytes(s string, n int) (string, bool) {
 	r := []rune(s)
 	truncationTarget := n - 3
 
-	// Next, let's truncate the runes to the lower possible number.
-	truncatedRunes := r[:truncationTarget]
+	// A string holding multi-byte characters has fewer runes than bytes, so
+	// truncationTarget can exceed the number of runes available. Start from
+	// the whole rune slice in that case; the loop below still trims it down to
+	// truncationTarget bytes.
+	truncatedRunes := r[:min(truncationTarget, len(r))]
 	for len(string(truncatedRunes)) > truncationTarget {
 		truncatedRunes = r[:len(truncatedRunes)-1]
 	}
@@ -195,7 +200,7 @@ func (k Key) String() string {
 }
 
 // GetTemplateData creates the template data from the context and the alerts.
-func GetTemplateData(ctx context.Context, tmpl *template.Template, alerts []*types.Alert, l *slog.Logger) *template.Data {
+func GetTemplateData(ctx context.Context, tmpl *template.Template, alerts []*alert.Alert, l *slog.Logger) *template.Data {
 	recv, ok := ReceiverName(ctx)
 	if !ok {
 		l.Error("Missing receiver")
@@ -239,6 +244,30 @@ type Retrier struct {
 	RetryCodes []int
 }
 
+// ParseRetryAfter parses the Retry-After header value, which can be either
+// a delay in seconds (integer) or an HTTP-date. Returns zero if absent or unparseable.
+func ParseRetryAfter(h http.Header, received time.Time) time.Duration {
+	val := h.Get("Retry-After")
+	if val == "" {
+		return 0
+	}
+	// Try integer seconds first.
+	if secs, err := strconv.Atoi(val); err == nil {
+		// The grammar is 1*DIGIT, so a negative is malformed rather than a delay.
+		return max(0, time.Duration(secs)*time.Second)
+	}
+	// Try HTTP-date format.
+	if t, err := http.ParseTime(val); err == nil {
+		// The date is on the server's clock, so time.Until would apply our skew.
+		now := received
+		if serverNow, err := http.ParseTime(h.Get("Date")); err == nil {
+			now = serverNow
+		}
+		return max(0, t.Sub(now))
+	}
+	return 0
+}
+
 // Check returns a boolean indicating whether the request should be retried
 // and an optional error if the request has failed. If body is not nil, it will
 // be included in the error message.
@@ -264,23 +293,6 @@ func (r *Retrier) Check(statusCode int, body io.Reader) (bool, error) {
 	return retry, errors.New(s)
 }
 
-type ErrorWithReason struct {
-	Err error
-
-	Reason Reason
-}
-
-func NewErrorWithReason(reason Reason, err error) *ErrorWithReason {
-	return &ErrorWithReason{
-		Err:    err,
-		Reason: reason,
-	}
-}
-
-func (e *ErrorWithReason) Error() string {
-	return e.Err.Error()
-}
-
 // Reason is the failure reason.
 type Reason int
 
@@ -292,6 +304,12 @@ const (
 	ContextDeadlineExceededReason
 	AuthErrorReason
 	RateLimitedReason
+	TemplateErrorReason
+	FileReadErrorReason
+	ConfigErrorReason
+	EncodingErrorReason
+	RequestErrorReason
+	MissingContextReason
 )
 
 func (s Reason) String() string {
@@ -310,6 +328,18 @@ func (s Reason) String() string {
 		return "authError"
 	case RateLimitedReason:
 		return "rateLimited"
+	case TemplateErrorReason:
+		return "templateError"
+	case FileReadErrorReason:
+		return "fileReadError"
+	case ConfigErrorReason:
+		return "configError"
+	case EncodingErrorReason:
+		return "encodingError"
+	case RequestErrorReason:
+		return "requestError"
+	case MissingContextReason:
+		return "missingContext"
 	default:
 		panic(fmt.Sprintf("unknown Reason: %d", s))
 	}
@@ -324,6 +354,12 @@ var possibleFailureReasonCategory = []string{
 	ContextDeadlineExceededReason.String(),
 	AuthErrorReason.String(),
 	RateLimitedReason.String(),
+	TemplateErrorReason.String(),
+	FileReadErrorReason.String(),
+	ConfigErrorReason.String(),
+	EncodingErrorReason.String(),
+	RequestErrorReason.String(),
+	MissingContextReason.String(),
 }
 
 // GetFailureReasonFromStatusCode returns the reason for the failure based on the status code provided.

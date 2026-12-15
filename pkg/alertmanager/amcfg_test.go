@@ -24,10 +24,11 @@ import (
 	"time"
 
 	"github.com/blang/semver/v4"
-	"github.com/prometheus/alertmanager/config"
+	"github.com/prometheus/alertmanager/config/common"
 	"github.com/prometheus/alertmanager/timeinterval"
 	commoncfg "github.com/prometheus/common/config"
 	"github.com/prometheus/common/model"
+	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 	"gopkg.in/yaml.v2"
 	"gotest.tools/v3/golden"
@@ -37,7 +38,6 @@ import (
 	"k8s.io/apimachinery/pkg/types"
 	"k8s.io/client-go/kubernetes"
 	"k8s.io/client-go/kubernetes/fake"
-	"k8s.io/utils/ptr"
 
 	monitoringv1 "github.com/prometheus-operator/prometheus-operator/pkg/apis/monitoring/v1"
 	monitoringv1alpha1 "github.com/prometheus-operator/prometheus-operator/pkg/apis/monitoring/v1alpha1"
@@ -148,8 +148,8 @@ func TestInitializeFromAlertmanagerConfig(t *testing.T) {
 					RequireTLS: new(true),
 					TLSConfig: &monitoringv1.SafeTLSConfig{
 						InsecureSkipVerify: new(true),
-						MinVersion:         ptr.To(monitoringv1.TLSVersion12),
-						MaxVersion:         ptr.To(monitoringv1.TLSVersion13),
+						MinVersion:         new(monitoringv1.TLSVersion12),
+						MaxVersion:         new(monitoringv1.TLSVersion13),
 					},
 				},
 				ResolveTimeout: "30s",
@@ -862,8 +862,8 @@ func TestInitializeFromAlertmanagerConfig(t *testing.T) {
 					RequireTLS: new(true),
 					TLSConfig: &monitoringv1.SafeTLSConfig{
 						InsecureSkipVerify: new(true),
-						MinVersion:         ptr.To(monitoringv1.TLSVersion12),
-						MaxVersion:         ptr.To(monitoringv1.TLSVersion13),
+						MinVersion:         new(monitoringv1.TLSVersion12),
+						MaxVersion:         new(monitoringv1.TLSVersion13),
 					},
 				},
 			},
@@ -933,8 +933,8 @@ func TestInitializeFromAlertmanagerConfig(t *testing.T) {
 					RequireTLS: new(true),
 					TLSConfig: &monitoringv1.SafeTLSConfig{
 						InsecureSkipVerify: new(true),
-						MinVersion:         ptr.To(monitoringv1.TLSVersion12),
-						MaxVersion:         ptr.To(monitoringv1.TLSVersion13),
+						MinVersion:         new(monitoringv1.TLSVersion12),
+						MaxVersion:         new(monitoringv1.TLSVersion13),
 					},
 				},
 				ResolveTimeout: "30s",
@@ -1172,6 +1172,113 @@ func TestInitializeFromAlertmanagerConfig(t *testing.T) {
 							{
 								Raw: myrouteJSON,
 							},
+						},
+					},
+				},
+			},
+			matcherStrategy: monitoringv1.AlertmanagerConfigMatcherStrategy{
+				Type: "OnNamespace",
+			},
+			wantErr: true,
+		},
+		{
+			name:      "valid global config telegram bot token",
+			amVersion: &version31,
+			globalConfig: &monitoringv1.AlertmanagerGlobalConfig{
+				TelegramConfig: &monitoringv1.GlobalTelegramConfig{
+					BotToken: &corev1.SecretKeySelector{
+						Key: "bot-token",
+						LocalObjectReference: corev1.LocalObjectReference{
+							Name: "telegram",
+						},
+					},
+				},
+			},
+			amConfig: &monitoringv1alpha1.AlertmanagerConfig{
+				ObjectMeta: metav1.ObjectMeta{
+					Name:      "global-config",
+					Namespace: "mynamespace",
+				},
+				Spec: monitoringv1alpha1.AlertmanagerConfigSpec{
+					Receivers: []monitoringv1alpha1.Receiver{
+						{Name: "null"},
+						{Name: "myreceiver"},
+					},
+					Route: &monitoringv1alpha1.Route{
+						Receiver: "null",
+						Routes: []apiextensionsv1.JSON{
+							{
+								Raw: myrouteJSON,
+							},
+						},
+					},
+				},
+			},
+			matcherStrategy: monitoringv1.AlertmanagerConfigMatcherStrategy{
+				Type: "OnNamespace",
+			},
+			golden: "valid_global_config_telegram_bot_token.golden",
+		},
+		{
+			name:      "invalid global config telegram bot token version not supported",
+			amVersion: &version28,
+			globalConfig: &monitoringv1.AlertmanagerGlobalConfig{
+				TelegramConfig: &monitoringv1.GlobalTelegramConfig{
+					BotToken: &corev1.SecretKeySelector{
+						Key: "bot-token",
+						LocalObjectReference: corev1.LocalObjectReference{
+							Name: "telegram",
+						},
+					},
+				},
+			},
+			amConfig: &monitoringv1alpha1.AlertmanagerConfig{
+				ObjectMeta: metav1.ObjectMeta{
+					Name:      "global-config",
+					Namespace: "mynamespace",
+				},
+				Spec: monitoringv1alpha1.AlertmanagerConfigSpec{
+					Receivers: []monitoringv1alpha1.Receiver{
+						{Name: "null"},
+						{Name: "myreceiver"},
+					},
+					Route: &monitoringv1alpha1.Route{
+						Receiver: "null",
+						Routes: []apiextensionsv1.JSON{
+							{
+								Raw: myrouteJSON,
+							},
+						},
+					},
+				},
+			},
+			matcherStrategy: monitoringv1.AlertmanagerConfigMatcherStrategy{
+				Type: "OnNamespace",
+			},
+			wantErr: true,
+		},
+		{
+			name:      "invalid global config telegram bot token file version not supported",
+			amVersion: &version28,
+			globalConfig: &monitoringv1.AlertmanagerGlobalConfig{
+				TelegramConfig: &monitoringv1.GlobalTelegramConfig{
+					BotTokenFile: new("/global/bot/token/file"),
+				},
+			},
+			amConfig: &monitoringv1alpha1.AlertmanagerConfig{
+				ObjectMeta: metav1.ObjectMeta{
+					Name:      "global-config",
+					Namespace: "mynamespace",
+				},
+				Spec: monitoringv1alpha1.AlertmanagerConfigSpec{
+					Receivers: []monitoringv1alpha1.Receiver{
+						{Name: "null"},
+						{Name: "myreceiver"},
+					},
+					Route: &monitoringv1alpha1.Route{
+						Receiver: "null",
+						Routes: []apiextensionsv1.JSON{
+							{Raw: myrouteJSON},
 						},
 					},
 				},
@@ -2246,6 +2353,15 @@ Z8Ja2z8jw1xUKxfurno8wsAgFAQLuUZ0sTpwHBtwzFEdIeaAHBbNkkuGq7leIw/u
 					"proxy-header": []byte("value"),
 				},
 			},
+			&corev1.Secret{
+				ObjectMeta: metav1.ObjectMeta{
+					Name:      "telegram",
+					Namespace: "mynamespace",
+				},
+				Data: map[string][]byte{
+					"bot-token": []byte("telegrambottoken123"),
+				},
+			},
 		)
 		cb := NewConfigBuilder(
 			newNopLogger(t),
@@ -2286,10 +2402,13 @@ func TestGenerateConfig(t *testing.T) {
 	version24, err := semver.ParseTolerant("v0.24.0")
 	require.NoError(t, err)
 
+	version26, err := semver.ParseTolerant("v0.26.0")
+	require.NoError(t, err)
+
 	version28, err := semver.ParseTolerant("v0.28.0")
 	require.NoError(t, err)
 
-	globalSlackAPIURL, err := url.Parse("http://slack.example.com")
+	version31, err := semver.ParseTolerant("v0.31.0")
 	require.NoError(t, err)
 
 	testCases := []testCase{
@@ -2307,7 +2426,7 @@ func TestGenerateConfig(t *testing.T) {
 			kclient: fake.NewClientset(),
 			baseConfig: alertmanagerConfig{
 				Global: &globalConfig{
-					ResolveTimeout: ptr.To(model.Duration(time.Minute)),
+					ResolveTimeout: new(model.Duration(time.Minute)),
 				},
 				Route:     &route{Receiver: "null"},
 				Receivers: []*receiver{{Name: "null"}},
@@ -3079,7 +3198,7 @@ func TestGenerateConfig(t *testing.T) {
 									},
 									Key: "apiKey",
 								},
-								APIURL: ptr.To(monitoringv1alpha1.URL("https://example.com/")),
+								APIURL: new(monitoringv1alpha1.URL("https://example.com/")),
 							}},
 						}},
 					},
@@ -3134,7 +3253,8 @@ func TestGenerateConfig(t *testing.T) {
 			golden: "CR_with_WeChat_Receiver.golden",
 		},
 		{
-			name: "CR with Pushover Receiver",
+			name:      "CR with Pushover Receiver",
+			amVersion: &version26,
 			kclient: fake.NewClientset(
 				&corev1.Secret{
 					ObjectMeta: metav1.ObjectMeta{
@@ -3189,6 +3309,8 @@ func TestGenerateConfig(t *testing.T) {
 								Retry:  new("5m"),
 								Expire: new("30s"),
 								HTML:   new(true),
+								Sound:  new("siren"),
+								Device: new("deviceone"),
 							}},
 						}},
 					},
@@ -3261,7 +3383,7 @@ func TestGenerateConfig(t *testing.T) {
 						Receivers: []monitoringv1alpha1.Receiver{{
 							Name: "test",
 							TelegramConfigs: []monitoringv1alpha1.TelegramConfig{{
-								APIURL: ptr.To(monitoringv1alpha1.URL("https://api.telegram.org")),
+								APIURL: new(monitoringv1alpha1.URL("https://api.telegram.org")),
 								BotToken: &corev1.SecretKeySelector{
 									LocalObjectReference: corev1.LocalObjectReference{
 										Name: "am-telegram-test-receiver",
@@ -3277,7 +3399,552 @@ func TestGenerateConfig(t *testing.T) {
 			golden: "CR_with_Telegram_Receiver.golden",
 		},
 		{
+			name:      "CR with Telegram Receiver BotToken Missing Secret",
+			amVersion: &version24,
+			kclient: fake.NewClientset(
+				&corev1.Secret{
+					ObjectMeta: metav1.ObjectMeta{
+						Name:      "am-telegram-test-receiver",
+						Namespace: "mynamespace",
+					},
+					Data: map[string][]byte{
+						"botToken": []byte("bipbop"),
+					},
+				},
+			),
+			baseConfig: alertmanagerConfig{
+				Route: &route{
+					Receiver: "null",
+				},
+				Receivers: []*receiver{{Name: "null"}},
+			},
+			amConfigs: map[string]*monitoringv1alpha1.AlertmanagerConfig{
+				"mynamespace": {
+					ObjectMeta: metav1.ObjectMeta{
+						Name:      "myamc",
+						Namespace: "mynamespace",
+					},
+					Spec: monitoringv1alpha1.AlertmanagerConfigSpec{
+						Route: &monitoringv1alpha1.Route{
+							Receiver: "test",
+						},
+						Receivers: []monitoringv1alpha1.Receiver{{
+							Name: "test",
+							TelegramConfigs: []monitoringv1alpha1.TelegramConfig{{
+								APIURL: new(monitoringv1alpha1.URL("https://api.telegram.org")),
+								BotToken: &corev1.SecretKeySelector{
+									LocalObjectReference: corev1.LocalObjectReference{
+										Name: "missing-secret",
+									},
+									Key: "botToken",
+								},
+								ChatID: 12345,
+							}},
+						}},
+					},
+				},
+			},
+			expectedError: true,
+		},
+		{
+			name:      "CR with Telegram Receiver BotTokenFile",
+			amVersion: &version26,
+			kclient:   fake.NewClientset(),
+			baseConfig: alertmanagerConfig{
+				Route: &route{
+					Receiver: "null",
+				},
+				Receivers: []*receiver{{Name: "null"}},
+			},
+			amConfigs: map[string]*monitoringv1alpha1.AlertmanagerConfig{
+				"mynamespace": {
+					ObjectMeta: metav1.ObjectMeta{
+						Name:      "myamc",
+						Namespace: "mynamespace",
+					},
+					Spec: monitoringv1alpha1.AlertmanagerConfigSpec{
+						Route: &monitoringv1alpha1.Route{
+							Receiver: "test",
+						},
+						Receivers: []monitoringv1alpha1.Receiver{{
+							Name: "test",
+							TelegramConfigs: []monitoringv1alpha1.TelegramConfig{{
+								APIURL:       new(monitoringv1alpha1.URL("https://api.telegram.org")),
+								BotTokenFile: new("/bot/token/file"),
+								ChatID:       12345,
+							}},
+						}},
+					},
+				},
+			},
+			golden: "CR_with_Telegram_Receiver_BotTokenFile.golden",
+		},
+		{
+			name:      "CR with Telegram Receiver BotTokenFile unsupported version",
+			amVersion: &version24,
+			kclient:   fake.NewClientset(),
+			baseConfig: alertmanagerConfig{
+				Route: &route{
+					Receiver: "null",
+				},
+				Receivers: []*receiver{{Name: "null"}},
+			},
+			amConfigs: map[string]*monitoringv1alpha1.AlertmanagerConfig{
+				"mynamespace": {
+					ObjectMeta: metav1.ObjectMeta{
+						Name:      "myamc",
+						Namespace: "mynamespace",
+					},
+					Spec: monitoringv1alpha1.AlertmanagerConfigSpec{
+						Route: &monitoringv1alpha1.Route{
+							Receiver: "test",
+						},
+						Receivers: []monitoringv1alpha1.Receiver{{
+							Name: "test",
+							TelegramConfigs: []monitoringv1alpha1.TelegramConfig{{
+								APIURL:       new(monitoringv1alpha1.URL("https://api.telegram.org")),
+								BotTokenFile: new("/bot/token/file"),
+								ChatID:       12345,
+							}},
+						}},
+					},
+				},
+			},
+			expectedError: true,
+		},
+		{
+			name:      "CR with Telegram Receiver using global BotToken",
+			amVersion: &version31,
+			kclient:   fake.NewClientset(),
+			baseConfig: alertmanagerConfig{
+				Global: &globalConfig{
+					TelegramBotToken: "telegrambottoken12345abc",
+				},
+				Route: &route{
+					Receiver: "null",
+				},
+				Receivers: []*receiver{{Name: "null"}},
+			},
+			amConfigs: map[string]*monitoringv1alpha1.AlertmanagerConfig{
+				"mynamespace": {
+					ObjectMeta: metav1.ObjectMeta{
+						Name:      "myamc",
+						Namespace: "mynamespace",
+					},
+					Spec: monitoringv1alpha1.AlertmanagerConfigSpec{
+						Route: &monitoringv1alpha1.Route{
+							Receiver: "test",
+						},
+						Receivers: []monitoringv1alpha1.Receiver{{
+							Name: "test",
+							TelegramConfigs: []monitoringv1alpha1.TelegramConfig{{
+								APIURL: new(monitoringv1alpha1.URL("https://api.telegram.org")),
+								ChatID: 12345,
+							}},
+						}},
+					},
+				},
+			},
+			golden: "CR_with_Telegram_Receiver_using_global_BotToken.golden",
+		},
+		{
+			name:      "CR with Telegram Receiver using global BotTokenFile",
+			amVersion: &version31,
+			kclient:   fake.NewClientset(),
+			baseConfig: alertmanagerConfig{
+				Global: &globalConfig{
+					TelegramBotTokenFile: "/global/bot/token/file",
+				},
+				Route: &route{
+					Receiver: "null",
+				},
+				Receivers: []*receiver{{Name: "null"}},
+			},
+			amConfigs: map[string]*monitoringv1alpha1.AlertmanagerConfig{
+				"mynamespace": {
+					ObjectMeta: metav1.ObjectMeta{
+						Name:      "myamc",
+						Namespace: "mynamespace",
+					},
+					Spec: monitoringv1alpha1.AlertmanagerConfigSpec{
+						Route: &monitoringv1alpha1.Route{
+							Receiver: "test",
+						},
+						Receivers: []monitoringv1alpha1.Receiver{{
+							Name: "test",
+							TelegramConfigs: []monitoringv1alpha1.TelegramConfig{{
+								APIURL: new(monitoringv1alpha1.URL("https://api.telegram.org")),
+								ChatID: 12345,
+							}},
+						}},
+					},
+				},
+			},
+			golden: "CR_with_Telegram_Receiver_using_global_BotTokenFile.golden",
+		},
+		{
+			name:      "CR with Telegram Receiver Missing Token",
+			amVersion: &version31,
+			kclient:   fake.NewClientset(),
+			baseConfig: alertmanagerConfig{
+				Route: &route{
+					Receiver: "null",
+				},
+				Receivers: []*receiver{{Name: "null"}},
+			},
+			amConfigs: map[string]*monitoringv1alpha1.AlertmanagerConfig{
+				"mynamespace": {
+					ObjectMeta: metav1.ObjectMeta{
+						Name:      "myamc",
+						Namespace: "mynamespace",
+					},
+					Spec: monitoringv1alpha1.AlertmanagerConfigSpec{
+						Route: &monitoringv1alpha1.Route{
+							Receiver: "test",
+						},
+						Receivers: []monitoringv1alpha1.Receiver{{
+							Name: "test",
+							TelegramConfigs: []monitoringv1alpha1.TelegramConfig{{
+								APIURL: new(monitoringv1alpha1.URL("https://api.telegram.org")),
+								ChatID: 12345,
+							}},
+						}},
+					},
+				},
+			},
+			expectedError: true,
+		},
+		{
+			name:    "CR with Mute Time Intervals",
+			kclient: fake.NewClientset(),
+			baseConfig: alertmanagerConfig{
+				Global: &globalConfig{
+					SlackAPIURLFile: "/etc/test",
+				},
+				Route: &route{
+					Receiver: "null",
+				},
+				Receivers: []*receiver{{Name: "null"}},
+			},
+			amConfigs: map[string]*monitoringv1alpha1.AlertmanagerConfig{
+				"mynamespace": {
+					ObjectMeta: metav1.ObjectMeta{
+						Name:      "myamc",
+						Namespace: "mynamespace",
+					},
+					Spec: monitoringv1alpha1.AlertmanagerConfigSpec{
+						Route: &monitoringv1alpha1.Route{
+							Receiver:          "test",
+							MuteTimeIntervals: []string{"test"},
+						},
+						MuteTimeIntervals: []monitoringv1alpha1.MuteTimeInterval{
+							{
+								Name: "test",
+								TimeIntervals: []monitoringv1alpha1.TimeInterval{
+									{
+										Times: []monitoringv1alpha1.TimeRange{
+											{
+												StartTime: "08:00",
+												EndTime:   "17:00",
+											},
+										},
+										Weekdays: []monitoringv1alpha1.WeekdayRange{
+											monitoringv1alpha1.WeekdayRange("Saturday"),
+											monitoringv1alpha1.WeekdayRange("Sunday"),
+										},
+										Months: []monitoringv1alpha1.MonthRange{
+											"January:March",
+										},
+										DaysOfMonth: []monitoringv1alpha1.DayOfMonthRange{
+											{
+												Start: 1,
+												End:   10,
+											},
+										},
+										Years: []monitoringv1alpha1.YearRange{
+											"2030:2050",
+										},
+									},
+								},
+							},
+						},
+						Receivers: []monitoringv1alpha1.Receiver{{
+							Name: "test",
+							SlackConfigs: []monitoringv1alpha1.SlackConfig{{
+								Actions: []monitoringv1alpha1.SlackAction{
+									{
+										Type: "type",
+										Text: "text",
+										Name: new("my-action"),
+										ConfirmField: &monitoringv1alpha1.SlackConfirmationField{
+											Text: "text",
+										},
+									},
+								},
+								Fields: []monitoringv1alpha1.SlackField{
+									{
+										Title: "title",
+										Value: "value",
+									},
+								},
+							}},
+						}},
+					},
+				},
+			},
+			golden: "CR_with_Mute_Time_Intervals.golden",
+		},
+		{
+			name:    "CR with Active Time Intervals",
+			kclient: fake.NewClientset(),
+			baseConfig: alertmanagerConfig{
+				Global: &globalConfig{
+					SlackAPIURLFile: "/etc/test",
+				},
+				Route: &route{
+					Receiver: "null",
+				},
+				Receivers: []*receiver{{Name: "null"}},
+			},
+			amVersion: &version24,
+			amConfigs: map[string]*monitoringv1alpha1.AlertmanagerConfig{
+				"mynamespace": {
+					ObjectMeta: metav1.ObjectMeta{
+						Name:      "myamc",
+						Namespace: "mynamespace",
+					},
+					Spec: monitoringv1alpha1.AlertmanagerConfigSpec{
+						Route: &monitoringv1alpha1.Route{
+							Receiver:            "test",
+							ActiveTimeIntervals: []string{"test"},
+						},
+						MuteTimeIntervals: []monitoringv1alpha1.MuteTimeInterval{
+							{
+								Name: "test",
+								TimeIntervals: []monitoringv1alpha1.TimeInterval{
+									{
+										Times: []monitoringv1alpha1.TimeRange{
+											{
+												StartTime: "08:00",
+												EndTime:   "17:00",
+											},
+										},
+										Weekdays: []monitoringv1alpha1.WeekdayRange{
+											monitoringv1alpha1.WeekdayRange("Saturday"),
+											monitoringv1alpha1.WeekdayRange("Sunday"),
+										},
+										Months: []monitoringv1alpha1.MonthRange{
+											"January:March",
+										},
+										DaysOfMonth: []monitoringv1alpha1.DayOfMonthRange{
+											{
+												Start: 1,
+												End:   10,
+											},
+										},
+										Years: []monitoringv1alpha1.YearRange{
+											"2030:2050",
+										},
+									},
+								},
+							},
+						},
+						Receivers: []monitoringv1alpha1.Receiver{{
+							Name: "test",
+							SlackConfigs: []monitoringv1alpha1.SlackConfig{{
+								Actions: []monitoringv1alpha1.SlackAction{
+									{
+										Type: "type",
+										Text: "text",
+										Name: new("my-action"),
+										ConfirmField: &monitoringv1alpha1.SlackConfirmationField{
+											Text: "text",
+										},
+									},
+								},
+								Fields: []monitoringv1alpha1.SlackField{
+									{
+										Title: "title",
+										Value: "value",
+									},
+								},
+							}},
+						}},
+					},
+				},
+			},
+			golden: "CR_with_Active_Time_Intervals.golden",
+		},
+	}
 
+	logger := newNopLogger(t)
+	for _, tc := range testCases {
+		t.Run(tc.name, func(t *testing.T) {
+			store := assets.NewStoreBuilder(tc.kclient.CoreV1(), tc.kclient.CoreV1())
+
+			if tc.amVersion == nil {
+				version, err := semver.ParseTolerant("v0.22.2")
+				require.NoError(t, err)
+				tc.amVersion = &version
+			}
+
+			cb := NewConfigBuilder(logger, *tc.amVersion, store,
+				&monitoringv1.Alertmanager{
+					ObjectMeta: metav1.ObjectMeta{Namespace: "alertmanager-namespace"},
+					Spec:       monitoringv1.AlertmanagerSpec{AlertmanagerConfigMatcherStrategy: tc.matcherStrategy},
+				},
+			)
+			cb.cfg = &tc.baseConfig
+
+			if tc.expectedError {
+				require.Error(t, cb.AddAlertmanagerConfigs(context.Background(), tc.amConfigs))
+				return
+			}
+			require.NoError(t, cb.AddAlertmanagerConfigs(context.Background(), tc.amConfigs))
+
+			cfgBytes, err := cb.MarshalJSON()
+			require.NoError(t, err)
+
+			// Verify the generated yaml is as expected
+			golden.Assert(t, string(cfgBytes), tc.golden)
+
+			// Verify the generated config is something that Alertmanager will be happy with
+			_, err = alertmanagerConfigFromBytes(cfgBytes)
+			require.NoError(t, err)
+		})
+	}
+}
+
+func TestGenerateConfigSlackReceiver(t *testing.T) {
+	type testCase struct {
+		name            string
+		kclient         kubernetes.Interface
+		baseConfig      alertmanagerConfig
+		amVersion       *semver.Version
+		matcherStrategy monitoringv1.AlertmanagerConfigMatcherStrategy
+		amConfigs       map[string]*monitoringv1alpha1.AlertmanagerConfig
+		golden          string
+		expectedError   bool
+	}
+
+	globalSlackAPIURL, err := url.Parse("http://slack.example.com")
+	require.NoError(t, err)
+
+	testCases := []testCase{
+		{
+			name: "CR with Slack Receiver with all fields",
+			kclient: fake.NewClientset(
+				&corev1.Secret{
+					ObjectMeta: metav1.ObjectMeta{
+						Name:      "slack-standard-api-url",
+						Namespace: "mynamespace",
+					},
+					Data: map[string][]byte{
+						"apiurl":   []byte("https://slack.com/api/chat.postMessage"),
+						"bottoken": []byte("abcdef123456"),
+					},
+				},
+			),
+			amVersion: &semver.Version{Major: 0, Minor: 35},
+			baseConfig: alertmanagerConfig{
+				Route: &route{
+					Receiver: "null",
+				},
+				Receivers: []*receiver{{Name: "null"}},
+			},
+			amConfigs: map[string]*monitoringv1alpha1.AlertmanagerConfig{
+				"mynamespace": {
+					ObjectMeta: metav1.ObjectMeta{
+						Name:      "myamc",
+						Namespace: "mynamespace",
+					},
+					Spec: monitoringv1alpha1.AlertmanagerConfigSpec{
+						Route: &monitoringv1alpha1.Route{
+							Receiver: "test",
+						},
+						Receivers: []monitoringv1alpha1.Receiver{{
+							Name: "test",
+							SlackConfigs: []monitoringv1alpha1.SlackConfig{{
+								SendResolved: new(true),
+								APIURL: &corev1.SecretKeySelector{
+									Key: "apiurl",
+									LocalObjectReference: corev1.LocalObjectReference{
+										Name: "slack-standard-api-url",
+									},
+								},
+								Channel:     new("#alerts"),
+								Username:    new("alertmanager"),
+								Color:       new("danger"),
+								Title:       new("test title"),
+								TitleLink:   "https://example.com/title",
+								Pretext:     new("test pretext"),
+								Text:        new("test text"),
+								ShortFields: new(true),
+								Footer:      new("test footer"),
+								Fallback:    new("test fallback"),
+								CallbackID:  new("test-callback-id"),
+								IconEmoji:   new(":ghost:"),
+								IconURL:     "https://example.com/icon.png",
+								ImageURL:    "https://example.com/image.png",
+								ThumbURL:    "https://example.com/thumb.png",
+								LinkNames:   new(true),
+								MrkdwnIn:    []string{"fallback", "pretext", "text"},
+								Actions: []monitoringv1alpha1.SlackAction{
+									{
+										Type:  "button",
+										Text:  "Open runbook",
+										URL:   "https://example.com/runbook",
+										Style: new("primary"),
+									},
+									{
+										Type:  "button",
+										Text:  "Acknowledge",
+										Name:  new("ack"),
+										Value: new("ack-value"),
+										Style: new("danger"),
+										ConfirmField: &monitoringv1alpha1.SlackConfirmationField{
+											Text:        "Are you sure?",
+											Title:       new("Confirm"),
+											OkText:      new("Yes"),
+											DismissText: new("No"),
+										},
+									},
+								},
+								Fields: []monitoringv1alpha1.SlackField{
+									{
+										Title: "severity",
+										Value: "critical",
+										Short: new(true),
+									},
+									{
+										Title: "summary",
+										Value: "test summary",
+										Short: new(false),
+									},
+								},
+								HTTPConfig: &monitoringv1alpha1.HTTPConfig{
+									Authorization: &monitoringv1.SafeAuthorization{
+										Type: "Bearer",
+										Credentials: &corev1.SecretKeySelector{
+											Key: "bottoken",
+											LocalObjectReference: corev1.LocalObjectReference{
+												Name: "slack-standard-api-url",
+											},
+										},
+									},
+								},
+								Timeout:             new(monitoringv1.Duration("30s")),
+								MessageText:         new("test message text"),
+								UpdateMessage:       new(true),
+								PostUpdatesToThread: new(true),
+							}},
+						}},
+					},
+				},
+			},
+			golden: "CR_with_Slack_Receiver_with_all_fields.golden",
+		},
+		{
 			name:    "CR with Slack Receiver and global Slack URL",
 			kclient: fake.NewClientset(),
 			baseConfig: alertmanagerConfig{
@@ -3504,18 +4171,20 @@ func TestGenerateConfig(t *testing.T) {
 			golden: "CR_with_Slack_Receiver_with_UpdateMessage.golden",
 		},
 		{
-			name: "CR with SNS Receiver with Access and Key",
+			name: "CR with Slack Receiver with PostUpdatesToThread",
 			kclient: fake.NewClientset(
 				&corev1.Secret{
 					ObjectMeta: metav1.ObjectMeta{
-						Name:      "am-sns-test",
+						Name:      "slack-standard-api-url",
 						Namespace: "mynamespace",
 					},
 					Data: map[string][]byte{
-						"key":    []byte("xyz"),
-						"secret": []byte("123"),
+						"apiurl":   []byte("https://slack.com/api/chat.postMessage"),
+						"bottoken": []byte("abcdef123456"),
 					},
-				}),
+				},
+			),
+			amVersion: &semver.Version{Major: 0, Minor: 35},
 			baseConfig: alertmanagerConfig{
 				Route: &route{
 					Receiver: "null",
@@ -3534,94 +4203,47 @@ func TestGenerateConfig(t *testing.T) {
 						},
 						Receivers: []monitoringv1alpha1.Receiver{{
 							Name: "test",
-							SNSConfigs: []monitoringv1alpha1.SNSConfig{
-								{
-									ApiURL: new("https://sns.us-east-2.amazonaws.com"),
-									Sigv4: &monitoringv1.Sigv4{
-										Region: "us-east-2",
-										AccessKey: &corev1.SecretKeySelector{
+							SlackConfigs: []monitoringv1alpha1.SlackConfig{{
+								APIURL: &corev1.SecretKeySelector{
+									Key: "apiurl",
+									LocalObjectReference: corev1.LocalObjectReference{
+										Name: "slack-standard-api-url",
+									},
+								},
+								HTTPConfig: &monitoringv1alpha1.HTTPConfig{
+									Authorization: &monitoringv1.SafeAuthorization{
+										Type: "Bearer",
+										Credentials: &corev1.SecretKeySelector{
+											Key: "bottoken",
 											LocalObjectReference: corev1.LocalObjectReference{
-												Name: "am-sns-test",
+												Name: "slack-standard-api-url",
 											},
-											Key: "key",
-										},
-										SecretKey: &corev1.SecretKeySelector{
-											LocalObjectReference: corev1.LocalObjectReference{
-												Name: "am-sns-test",
-											},
-											Key: "secret",
 										},
 									},
-									TopicARN: new("test-topicARN"),
 								},
-							},
+								PostUpdatesToThread: new(true),
+							}},
 						}},
 					},
 				},
 			},
-			golden: "CR_with_SNS_Receiver_with_Access_and_Key.golden",
+			golden: "CR_with_Slack_Receiver_with_PostUpdatesToThread.golden",
 		},
 		{
-			name: "CR with SNS Receiver with roleARN",
+			name: "CR with Slack Receiver with PostUpdatesToThread in old version",
 			kclient: fake.NewClientset(
 				&corev1.Secret{
 					ObjectMeta: metav1.ObjectMeta{
-						Name:      "am-sns-test",
+						Name:      "slack-standard-api-url",
 						Namespace: "mynamespace",
 					},
 					Data: map[string][]byte{
-						"key":    []byte("xyz"),
-						"secret": []byte("123"),
-					},
-				}),
-			baseConfig: alertmanagerConfig{
-				Route: &route{
-					Receiver: "null",
-				},
-				Receivers: []*receiver{{Name: "null"}},
-			},
-			amConfigs: map[string]*monitoringv1alpha1.AlertmanagerConfig{
-				"mynamespace": {
-					ObjectMeta: metav1.ObjectMeta{
-						Name:      "myamc",
-						Namespace: "mynamespace",
-					},
-					Spec: monitoringv1alpha1.AlertmanagerConfigSpec{
-						Route: &monitoringv1alpha1.Route{
-							Receiver: "test",
-						},
-						Receivers: []monitoringv1alpha1.Receiver{{
-							Name: "test",
-							SNSConfigs: []monitoringv1alpha1.SNSConfig{
-								{
-									ApiURL: new("https://sns.us-east-2.amazonaws.com"),
-									Sigv4: &monitoringv1.Sigv4{
-										Region:  "us-east-2",
-										RoleArn: "test-roleARN",
-									},
-									TopicARN: new("test-topicARN"),
-								},
-							},
-						}},
+						"apiurl":   []byte("https://slack.com/api/chat.postMessage"),
+						"bottoken": []byte("abcdef123456"),
 					},
 				},
-			},
-			golden: "CR_with_SNS_Receiver_with_roleARN.golden",
-		},
-		{
-			name:      "CR with SNS Receiver with roleARN and externalId",
+			),
 			amVersion: &semver.Version{Major: 0, Minor: 34},
-			kclient: fake.NewClientset(
-				&corev1.Secret{
-					ObjectMeta: metav1.ObjectMeta{
-						Name:      "am-sns-test",
-						Namespace: "mynamespace",
-					},
-					Data: map[string][]byte{
-						"key":    []byte("xyz"),
-						"secret": []byte("123"),
-					},
-				}),
 			baseConfig: alertmanagerConfig{
 				Route: &route{
 					Receiver: "null",
@@ -3637,238 +4259,56 @@ func TestGenerateConfig(t *testing.T) {
 					Spec: monitoringv1alpha1.AlertmanagerConfigSpec{
 						Route: &monitoringv1alpha1.Route{
 							Receiver: "test",
-						},
-						Receivers: []monitoringv1alpha1.Receiver{{
-							Name: "test",
-							SNSConfigs: []monitoringv1alpha1.SNSConfig{
-								{
-									ApiURL: new("https://sns.us-east-2.amazonaws.com"),
-									Sigv4: &monitoringv1.Sigv4{
-										Region:     "us-east-2",
-										RoleArn:    "test-roleARN",
-										ExternalID: "test-externalId",
-									},
-									TopicARN: new("test-topicARN"),
-								},
-							},
-						}},
-					},
-				},
-			},
-			golden: "CR_with_SNS_Receiver_with_roleARN_and_externalId.golden",
-		},
-		{
-			name:      "CR with SNS Receiver with roleARN and externalId in old am version",
-			amVersion: &semver.Version{Major: 0, Minor: 31},
-			kclient: fake.NewClientset(
-				&corev1.Secret{
-					ObjectMeta: metav1.ObjectMeta{
-						Name:      "am-sns-test",
-						Namespace: "mynamespace",
-					},
-					Data: map[string][]byte{
-						"key":    []byte("xyz"),
-						"secret": []byte("123"),
-					},
-				}),
-			baseConfig: alertmanagerConfig{
-				Route: &route{
-					Receiver: "null",
-				},
-				Receivers: []*receiver{{Name: "null"}},
-			},
-			amConfigs: map[string]*monitoringv1alpha1.AlertmanagerConfig{
-				"mynamespace": {
-					ObjectMeta: metav1.ObjectMeta{
-						Name:      "myamc",
-						Namespace: "mynamespace",
-					},
-					Spec: monitoringv1alpha1.AlertmanagerConfigSpec{
-						Route: &monitoringv1alpha1.Route{
-							Receiver: "test",
-						},
-						Receivers: []monitoringv1alpha1.Receiver{{
-							Name: "test",
-							SNSConfigs: []monitoringv1alpha1.SNSConfig{
-								{
-									ApiURL: new("https://sns.us-east-2.amazonaws.com"),
-									Sigv4: &monitoringv1.Sigv4{
-										Region:     "us-east-2",
-										RoleArn:    "test-roleARN",
-										ExternalID: "test-externalId",
-									},
-									TopicARN: new("test-topicARN"),
-								},
-							},
-						}},
-					},
-				},
-			},
-			golden: "CR_with_SNS_Receiver_with_roleARN_and_externalId_in_old_amVersion.golden",
-		},
-		{
-			name:      "CR with SNS Receiver with useAWSHTTPClient",
-			amVersion: &semver.Version{Major: 0, Minor: 33},
-			kclient:   fake.NewClientset(),
-			baseConfig: alertmanagerConfig{
-				Route: &route{
-					Receiver: "null",
-				},
-				Receivers: []*receiver{{Name: "null"}},
-			},
-			amConfigs: map[string]*monitoringv1alpha1.AlertmanagerConfig{
-				"mynamespace": {
-					ObjectMeta: metav1.ObjectMeta{
-						Name:      "myamc",
-						Namespace: "mynamespace",
-					},
-					Spec: monitoringv1alpha1.AlertmanagerConfigSpec{
-						Route: &monitoringv1alpha1.Route{
-							Receiver: "test",
-						},
-						Receivers: []monitoringv1alpha1.Receiver{{
-							Name: "test",
-							SNSConfigs: []monitoringv1alpha1.SNSConfig{
-								{
-									ApiURL:           new("https://sns.us-east-2.amazonaws.com"),
-									TopicARN:         new("test-topicARN"),
-									UseAWSHTTPClient: new(true),
-								},
-							},
-						}},
-					},
-				},
-			},
-			golden: "CR_with_SNS_Receiver_with_useAWSHTTPClient.golden",
-		},
-		{
-			name:      "CR with SNS Receiver with useAWSHTTPClient in old am version",
-			amVersion: &semver.Version{Major: 0, Minor: 31},
-			kclient:   fake.NewClientset(),
-			baseConfig: alertmanagerConfig{
-				Route: &route{
-					Receiver: "null",
-				},
-				Receivers: []*receiver{{Name: "null"}},
-			},
-			amConfigs: map[string]*monitoringv1alpha1.AlertmanagerConfig{
-				"mynamespace": {
-					ObjectMeta: metav1.ObjectMeta{
-						Name:      "myamc",
-						Namespace: "mynamespace",
-					},
-					Spec: monitoringv1alpha1.AlertmanagerConfigSpec{
-						Route: &monitoringv1alpha1.Route{
-							Receiver: "test",
-						},
-						Receivers: []monitoringv1alpha1.Receiver{{
-							Name: "test",
-							SNSConfigs: []monitoringv1alpha1.SNSConfig{
-								{
-									ApiURL:           new("https://sns.us-east-2.amazonaws.com"),
-									TopicARN:         new("test-topicARN"),
-									UseAWSHTTPClient: new(true),
-								},
-							},
-						}},
-					},
-				},
-			},
-			golden: "CR_with_SNS_Receiver_with_useAWSHTTPClient_in_old_amVersion.golden",
-		},
-		{
-			name:    "CR with Mute Time Intervals",
-			kclient: fake.NewClientset(),
-			baseConfig: alertmanagerConfig{
-				Global: &globalConfig{
-					SlackAPIURLFile: "/etc/test",
-				},
-				Route: &route{
-					Receiver: "null",
-				},
-				Receivers: []*receiver{{Name: "null"}},
-			},
-			amConfigs: map[string]*monitoringv1alpha1.AlertmanagerConfig{
-				"mynamespace": {
-					ObjectMeta: metav1.ObjectMeta{
-						Name:      "myamc",
-						Namespace: "mynamespace",
-					},
-					Spec: monitoringv1alpha1.AlertmanagerConfigSpec{
-						Route: &monitoringv1alpha1.Route{
-							Receiver:          "test",
-							MuteTimeIntervals: []string{"test"},
-						},
-						MuteTimeIntervals: []monitoringv1alpha1.MuteTimeInterval{
-							{
-								Name: "test",
-								TimeIntervals: []monitoringv1alpha1.TimeInterval{
-									{
-										Times: []monitoringv1alpha1.TimeRange{
-											{
-												StartTime: "08:00",
-												EndTime:   "17:00",
-											},
-										},
-										Weekdays: []monitoringv1alpha1.WeekdayRange{
-											monitoringv1alpha1.WeekdayRange("Saturday"),
-											monitoringv1alpha1.WeekdayRange("Sunday"),
-										},
-										Months: []monitoringv1alpha1.MonthRange{
-											"January:March",
-										},
-										DaysOfMonth: []monitoringv1alpha1.DayOfMonthRange{
-											{
-												Start: 1,
-												End:   10,
-											},
-										},
-										Years: []monitoringv1alpha1.YearRange{
-											"2030:2050",
-										},
-									},
-								},
-							},
 						},
 						Receivers: []monitoringv1alpha1.Receiver{{
 							Name: "test",
 							SlackConfigs: []monitoringv1alpha1.SlackConfig{{
-								Actions: []monitoringv1alpha1.SlackAction{
-									{
-										Type: "type",
-										Text: "text",
-										Name: new("my-action"),
-										ConfirmField: &monitoringv1alpha1.SlackConfirmationField{
-											Text: "text",
+								APIURL: &corev1.SecretKeySelector{
+									Key: "apiurl",
+									LocalObjectReference: corev1.LocalObjectReference{
+										Name: "slack-standard-api-url",
+									},
+								},
+								HTTPConfig: &monitoringv1alpha1.HTTPConfig{
+									Authorization: &monitoringv1.SafeAuthorization{
+										Type: "Bearer",
+										Credentials: &corev1.SecretKeySelector{
+											Key: "bottoken",
+											LocalObjectReference: corev1.LocalObjectReference{
+												Name: "slack-standard-api-url",
+											},
 										},
 									},
 								},
-								Fields: []monitoringv1alpha1.SlackField{
-									{
-										Title: "title",
-										Value: "value",
-									},
-								},
+								PostUpdatesToThread: new(true),
 							}},
 						}},
 					},
 				},
 			},
-			golden: "CR_with_Mute_Time_Intervals.golden",
+			golden: "CR_with_Slack_Receiver_with_PostUpdatesToThread_in_old_version.golden",
 		},
 		{
-			name:    "CR with Active Time Intervals",
-			kclient: fake.NewClientset(),
-			baseConfig: alertmanagerConfig{
-				Global: &globalConfig{
-					SlackAPIURLFile: "/etc/test",
+			name: "CR with Slack Receiver with PostUpdatesToThread and non-standard API URL",
+			kclient: fake.NewClientset(
+				&corev1.Secret{
+					ObjectMeta: metav1.ObjectMeta{
+						Name:      "slack-non-standard-api-url",
+						Namespace: "mynamespace",
+					},
+					Data: map[string][]byte{
+						"apiurl":   []byte("https://slack.example.com/api/chat.postMessage"),
+						"bottoken": []byte("abcdef123456"),
+					},
 				},
+			),
+			amVersion: &semver.Version{Major: 0, Minor: 35},
+			baseConfig: alertmanagerConfig{
 				Route: &route{
 					Receiver: "null",
 				},
 				Receivers: []*receiver{{Name: "null"}},
 			},
-			amVersion: &version24,
 			amConfigs: map[string]*monitoringv1alpha1.AlertmanagerConfig{
 				"mynamespace": {
 					ObjectMeta: metav1.ObjectMeta{
@@ -3877,167 +4317,35 @@ func TestGenerateConfig(t *testing.T) {
 					},
 					Spec: monitoringv1alpha1.AlertmanagerConfigSpec{
 						Route: &monitoringv1alpha1.Route{
-							Receiver:            "test",
-							ActiveTimeIntervals: []string{"test"},
-						},
-						MuteTimeIntervals: []monitoringv1alpha1.MuteTimeInterval{
-							{
-								Name: "test",
-								TimeIntervals: []monitoringv1alpha1.TimeInterval{
-									{
-										Times: []monitoringv1alpha1.TimeRange{
-											{
-												StartTime: "08:00",
-												EndTime:   "17:00",
-											},
-										},
-										Weekdays: []monitoringv1alpha1.WeekdayRange{
-											monitoringv1alpha1.WeekdayRange("Saturday"),
-											monitoringv1alpha1.WeekdayRange("Sunday"),
-										},
-										Months: []monitoringv1alpha1.MonthRange{
-											"January:March",
-										},
-										DaysOfMonth: []monitoringv1alpha1.DayOfMonthRange{
-											{
-												Start: 1,
-												End:   10,
-											},
-										},
-										Years: []monitoringv1alpha1.YearRange{
-											"2030:2050",
-										},
-									},
-								},
-							},
+							Receiver: "test",
 						},
 						Receivers: []monitoringv1alpha1.Receiver{{
 							Name: "test",
 							SlackConfigs: []monitoringv1alpha1.SlackConfig{{
-								Actions: []monitoringv1alpha1.SlackAction{
-									{
-										Type: "type",
-										Text: "text",
-										Name: new("my-action"),
-										ConfirmField: &monitoringv1alpha1.SlackConfirmationField{
-											Text: "text",
+								APIURL: &corev1.SecretKeySelector{
+									Key: "apiurl",
+									LocalObjectReference: corev1.LocalObjectReference{
+										Name: "slack-non-standard-api-url",
+									},
+								},
+								HTTPConfig: &monitoringv1alpha1.HTTPConfig{
+									Authorization: &monitoringv1.SafeAuthorization{
+										Type: "Bearer",
+										Credentials: &corev1.SecretKeySelector{
+											Key: "bottoken",
+											LocalObjectReference: corev1.LocalObjectReference{
+												Name: "slack-non-standard-api-url",
+											},
 										},
 									},
 								},
-								Fields: []monitoringv1alpha1.SlackField{
-									{
-										Title: "title",
-										Value: "value",
-									},
-								},
+								PostUpdatesToThread: new(true),
 							}},
 						}},
 					},
 				},
 			},
-			golden: "CR_with_Active_Time_Intervals.golden",
-		},
-		{
-			name:      "CR with MSTeamsV2 Receiver",
-			amVersion: &version28,
-			kclient: fake.NewClientset(
-				&corev1.Secret{
-					ObjectMeta: metav1.ObjectMeta{
-						Name:      "ms-teams-secret",
-						Namespace: "mynamespace",
-					},
-					Data: map[string][]byte{
-						"url": []byte("https://prod-108.westeurope.logic.azure.com:443/workflows/id"),
-					},
-				},
-			),
-			baseConfig: alertmanagerConfig{
-				Route: &route{
-					Receiver: "null",
-				},
-				Receivers: []*receiver{{Name: "null"}},
-			},
-			amConfigs: map[string]*monitoringv1alpha1.AlertmanagerConfig{
-				"mynamespace": {
-					ObjectMeta: metav1.ObjectMeta{
-						Name:      "myamc",
-						Namespace: "mynamespace",
-					},
-					Spec: monitoringv1alpha1.AlertmanagerConfigSpec{
-						Route: &monitoringv1alpha1.Route{
-							Receiver: "test",
-						},
-						Receivers: []monitoringv1alpha1.Receiver{
-							{
-								Name: "test",
-								MSTeamsV2Configs: []monitoringv1alpha1.MSTeamsV2Config{
-									{
-										WebhookURL: &corev1.SecretKeySelector{
-											Key: "url",
-											LocalObjectReference: corev1.LocalObjectReference{
-												Name: "ms-teams-secret",
-											},
-										},
-										Title: new("test title"),
-										Text:  new("test text"),
-									},
-								},
-							},
-						},
-					},
-				},
-			},
-			golden: "CR_with_MSTeamsV2_Receiver.golden",
-		},
-		{
-			name:      "CR with MSTeamsV2 Receiver with Partial Conf",
-			amVersion: &version28,
-			kclient: fake.NewClientset(
-				&corev1.Secret{
-					ObjectMeta: metav1.ObjectMeta{
-						Name:      "ms-teams-secret",
-						Namespace: "mynamespace",
-					},
-					Data: map[string][]byte{
-						"url": []byte("https://prod-108.westeurope.logic.azure.com:443/workflows/id"),
-					},
-				},
-			),
-			baseConfig: alertmanagerConfig{
-				Route: &route{
-					Receiver: "null",
-				},
-				Receivers: []*receiver{{Name: "null"}},
-			},
-			amConfigs: map[string]*monitoringv1alpha1.AlertmanagerConfig{
-				"mynamespace": {
-					ObjectMeta: metav1.ObjectMeta{
-						Name:      "myamc",
-						Namespace: "mynamespace",
-					},
-					Spec: monitoringv1alpha1.AlertmanagerConfigSpec{
-						Route: &monitoringv1alpha1.Route{
-							Receiver: "test",
-						},
-						Receivers: []monitoringv1alpha1.Receiver{
-							{
-								Name: "test",
-								MSTeamsV2Configs: []monitoringv1alpha1.MSTeamsV2Config{
-									{
-										WebhookURL: &corev1.SecretKeySelector{
-											Key: "url",
-											LocalObjectReference: corev1.LocalObjectReference{
-												Name: "ms-teams-secret",
-											},
-										},
-									},
-								},
-							},
-						},
-					},
-				},
-			},
-			golden: "CR_with_MSTeamsV2_Receiver_Partial_Conf.golden",
+			expectedError: true,
 		},
 	}
 
@@ -4292,6 +4600,303 @@ func TestGenerateConfigMSTeamsReceiver(t *testing.T) {
 		})
 	}
 }
+
+func TestGenerateConfigMSTeamsV2Receiver(t *testing.T) {
+	type testCase struct {
+		name            string
+		kclient         kubernetes.Interface
+		baseConfig      alertmanagerConfig
+		amVersion       *semver.Version
+		matcherStrategy monitoringv1.AlertmanagerConfigMatcherStrategy
+		amConfigs       map[string]*monitoringv1alpha1.AlertmanagerConfig
+		golden          string
+		expectedError   bool
+	}
+
+	version28, err := semver.ParseTolerant("v0.28.0")
+	require.NoError(t, err)
+
+	testCases := []testCase{
+		{
+			name:      "CR with MSTeamsV2 Receiver",
+			amVersion: &version28,
+			kclient: fake.NewClientset(
+				&corev1.Secret{
+					ObjectMeta: metav1.ObjectMeta{
+						Name:      "ms-teams-secret",
+						Namespace: "mynamespace",
+					},
+					Data: map[string][]byte{
+						"url": []byte("https://prod-108.westeurope.logic.azure.com:443/workflows/id"),
+					},
+				},
+			),
+			baseConfig: alertmanagerConfig{
+				Route: &route{
+					Receiver: "null",
+				},
+				Receivers: []*receiver{{Name: "null"}},
+			},
+			amConfigs: map[string]*monitoringv1alpha1.AlertmanagerConfig{
+				"mynamespace": {
+					ObjectMeta: metav1.ObjectMeta{
+						Name:      "myamc",
+						Namespace: "mynamespace",
+					},
+					Spec: monitoringv1alpha1.AlertmanagerConfigSpec{
+						Route: &monitoringv1alpha1.Route{
+							Receiver: "test",
+						},
+						Receivers: []monitoringv1alpha1.Receiver{
+							{
+								Name: "test",
+								MSTeamsV2Configs: []monitoringv1alpha1.MSTeamsV2Config{
+									{
+										WebhookURL: &corev1.SecretKeySelector{
+											Key: "url",
+											LocalObjectReference: corev1.LocalObjectReference{
+												Name: "ms-teams-secret",
+											},
+										},
+										Title: new("test title"),
+										Text:  new("test text"),
+									},
+								},
+							},
+						},
+					},
+				},
+			},
+			golden: "CR_with_MSTeamsV2_Receiver.golden",
+		},
+		{
+			name:      "CR with MSTeamsV2 Receiver with Partial Conf",
+			amVersion: &version28,
+			kclient: fake.NewClientset(
+				&corev1.Secret{
+					ObjectMeta: metav1.ObjectMeta{
+						Name:      "ms-teams-secret",
+						Namespace: "mynamespace",
+					},
+					Data: map[string][]byte{
+						"url": []byte("https://prod-108.westeurope.logic.azure.com:443/workflows/id"),
+					},
+				},
+			),
+			baseConfig: alertmanagerConfig{
+				Route: &route{
+					Receiver: "null",
+				},
+				Receivers: []*receiver{{Name: "null"}},
+			},
+			amConfigs: map[string]*monitoringv1alpha1.AlertmanagerConfig{
+				"mynamespace": {
+					ObjectMeta: metav1.ObjectMeta{
+						Name:      "myamc",
+						Namespace: "mynamespace",
+					},
+					Spec: monitoringv1alpha1.AlertmanagerConfigSpec{
+						Route: &monitoringv1alpha1.Route{
+							Receiver: "test",
+						},
+						Receivers: []monitoringv1alpha1.Receiver{
+							{
+								Name: "test",
+								MSTeamsV2Configs: []monitoringv1alpha1.MSTeamsV2Config{
+									{
+										WebhookURL: &corev1.SecretKeySelector{
+											Key: "url",
+											LocalObjectReference: corev1.LocalObjectReference{
+												Name: "ms-teams-secret",
+											},
+										},
+									},
+								},
+							},
+						},
+					},
+				},
+			},
+			golden: "CR_with_MSTeamsV2_Receiver_Partial_Conf.golden",
+		},
+	}
+
+	logger := newNopLogger(t)
+	for _, tc := range testCases {
+		t.Run(tc.name, func(t *testing.T) {
+			store := assets.NewStoreBuilder(tc.kclient.CoreV1(), tc.kclient.CoreV1())
+
+			if tc.amVersion == nil {
+				version, err := semver.ParseTolerant("v0.22.2")
+				require.NoError(t, err)
+				tc.amVersion = &version
+			}
+
+			cb := NewConfigBuilder(logger, *tc.amVersion, store,
+				&monitoringv1.Alertmanager{
+					ObjectMeta: metav1.ObjectMeta{Namespace: "alertmanager-namespace"},
+					Spec:       monitoringv1.AlertmanagerSpec{AlertmanagerConfigMatcherStrategy: tc.matcherStrategy},
+				},
+			)
+			cb.cfg = &tc.baseConfig
+
+			if tc.expectedError {
+				require.Error(t, cb.AddAlertmanagerConfigs(context.Background(), tc.amConfigs))
+				return
+			}
+			require.NoError(t, cb.AddAlertmanagerConfigs(context.Background(), tc.amConfigs))
+
+			cfgBytes, err := cb.MarshalJSON()
+			require.NoError(t, err)
+
+			// Verify the generated yaml is as expected
+			golden.Assert(t, string(cfgBytes), tc.golden)
+
+			// Verify the generated config is something that Alertmanager will be happy with
+			_, err = alertmanagerConfigFromBytes(cfgBytes)
+			require.NoError(t, err)
+		})
+	}
+}
+
+func TestGenerateConfigTelegramReceiver(t *testing.T) {
+	type testCase struct {
+		name            string
+		kclient         kubernetes.Interface
+		baseConfig      alertmanagerConfig
+		amVersion       *semver.Version
+		matcherStrategy monitoringv1.AlertmanagerConfigMatcherStrategy
+		amConfigs       map[string]*monitoringv1alpha1.AlertmanagerConfig
+		golden          string
+		expectedError   bool
+		errMsg          *string
+	}
+
+	version25, err := semver.ParseTolerant("v0.25.0")
+	require.NoError(t, err)
+
+	version26, err := semver.ParseTolerant("v0.26.0")
+	require.NoError(t, err)
+
+	testCases := []testCase{
+		{
+			name:      "CR with Telegram Missing botToken",
+			amVersion: &version25,
+			kclient:   fake.NewClientset(),
+			baseConfig: alertmanagerConfig{
+				Route: &route{
+					Receiver: "null",
+				},
+				Receivers: []*receiver{{Name: "null"}},
+			},
+			amConfigs: map[string]*monitoringv1alpha1.AlertmanagerConfig{
+				"mynamespace": {
+					ObjectMeta: metav1.ObjectMeta{
+						Name:      "myamc",
+						Namespace: "mynamespace",
+					},
+					Spec: monitoringv1alpha1.AlertmanagerConfigSpec{
+						Route: &monitoringv1alpha1.Route{
+							Receiver: "test",
+						},
+						Receivers: []monitoringv1alpha1.Receiver{
+							{
+								Name: "test",
+								TelegramConfigs: []monitoringv1alpha1.TelegramConfig{
+									{
+										ChatID: 1234,
+									},
+								},
+							},
+						},
+					},
+				},
+			},
+			expectedError: true,
+			errMsg:        new(`AlertmanagerConfig mynamespace/myamc: TelegramConfig[0]: missing mandatory field 'botToken'`),
+		},
+		{
+			name:      "CR with Telegram Missing botToken and botTokenFile",
+			amVersion: &version26,
+			kclient:   fake.NewClientset(),
+			baseConfig: alertmanagerConfig{
+				Route: &route{
+					Receiver: "null",
+				},
+				Receivers: []*receiver{{Name: "null"}},
+			},
+			amConfigs: map[string]*monitoringv1alpha1.AlertmanagerConfig{
+				"mynamespace": {
+					ObjectMeta: metav1.ObjectMeta{
+						Name:      "myamc",
+						Namespace: "mynamespace",
+					},
+					Spec: monitoringv1alpha1.AlertmanagerConfigSpec{
+						Route: &monitoringv1alpha1.Route{
+							Receiver: "test",
+						},
+						Receivers: []monitoringv1alpha1.Receiver{
+							{
+								Name: "test",
+								TelegramConfigs: []monitoringv1alpha1.TelegramConfig{
+									{
+										ChatID: 1234,
+									},
+								},
+							},
+						},
+					},
+				},
+			},
+			expectedError: true,
+			errMsg:        new(`AlertmanagerConfig mynamespace/myamc: TelegramConfig[0]: missing mandatory field 'botToken' or 'botTokenFile'`),
+		},
+	}
+
+	logger := newNopLogger(t)
+	for _, tc := range testCases {
+		t.Run(tc.name, func(t *testing.T) {
+			store := assets.NewStoreBuilder(tc.kclient.CoreV1(), tc.kclient.CoreV1())
+
+			if tc.amVersion == nil {
+				version, err := semver.ParseTolerant("v0.22.2")
+				require.NoError(t, err)
+				tc.amVersion = &version
+			}
+
+			cb := NewConfigBuilder(logger, *tc.amVersion, store,
+				&monitoringv1.Alertmanager{
+					ObjectMeta: metav1.ObjectMeta{Namespace: "alertmanager-namespace"},
+					Spec:       monitoringv1.AlertmanagerSpec{AlertmanagerConfigMatcherStrategy: tc.matcherStrategy},
+				},
+			)
+			cb.cfg = &tc.baseConfig
+
+			err := cb.AddAlertmanagerConfigs(context.Background(), tc.amConfigs)
+
+			if tc.expectedError {
+				require.Error(t, err)
+				t.Logf("err: %s", err)
+				if tc.errMsg != nil {
+					assert.EqualError(t, err, *tc.errMsg)
+					return
+				}
+				return
+			}
+			require.NoError(t, err)
+
+			cfgBytes, err := cb.MarshalJSON()
+			require.NoError(t, err)
+
+			// Verify the generated yaml is as expected
+			golden.Assert(t, string(cfgBytes), tc.golden)
+
+			// Verify the generated config is something that Alertmanager will be happy with
+			_, err = alertmanagerConfigFromBytes(cfgBytes)
+			require.NoError(t, err)
+		})
+	}
+}
 func TestGenerateConfigWebhookReceiver(t *testing.T) {
 	type testCase struct {
 		name            string
@@ -4418,7 +5023,7 @@ func TestGenerateConfigWebhookReceiver(t *testing.T) {
 								WebhookConfigs: []monitoringv1alpha1.WebhookConfig{
 									{
 										URL:     new("https://example.com/"),
-										Timeout: ptr.To(monitoringv1.Duration("5s")),
+										Timeout: new(monitoringv1.Duration("5s")),
 									},
 								},
 							},
@@ -4454,7 +5059,7 @@ func TestGenerateConfigWebhookReceiver(t *testing.T) {
 								WebhookConfigs: []monitoringv1alpha1.WebhookConfig{
 									{
 										URL:     new("https://example.com/"),
-										Timeout: ptr.To(monitoringv1.Duration("5s")),
+										Timeout: new(monitoringv1.Duration("5s")),
 									},
 								},
 							},
@@ -4710,7 +5315,7 @@ func TestGenerateConfigEmailReceiver(t *testing.T) {
 			kclient:   fake.NewClientset(),
 			baseConfig: alertmanagerConfig{
 				Global: &globalConfig{
-					SMTPSmarthost: config.HostPort{
+					SMTPSmarthost: common.HostPort{
 						Host: "smtp.example.org",
 						Port: "587",
 					},
@@ -4864,6 +5469,580 @@ func TestGenerateConfigEmailReceiver(t *testing.T) {
 	}
 }
 
+func TestGenerateConfigRocketChatReceiver(t *testing.T) {
+	type testCase struct {
+		name            string
+		kclient         kubernetes.Interface
+		baseConfig      alertmanagerConfig
+		amVersion       *semver.Version
+		matcherStrategy monitoringv1.AlertmanagerConfigMatcherStrategy
+		amConfigs       map[string]*monitoringv1alpha1.AlertmanagerConfig
+		golden          string
+		expectedError   bool
+	}
+
+	version28, err := semver.ParseTolerant("v0.28.0")
+	require.NoError(t, err)
+
+	version35, err := semver.ParseTolerant("v0.35.0")
+	require.NoError(t, err)
+
+	rocketChatSecret := &corev1.Secret{
+		ObjectMeta: metav1.ObjectMeta{
+			Name:      "rocketchat-secret",
+			Namespace: "mynamespace",
+		},
+		Data: map[string][]byte{
+			"token":   []byte("my-token"),
+			"tokenID": []byte("my-token-id"),
+		},
+	}
+
+	tokenSelector := corev1.SecretKeySelector{
+		LocalObjectReference: corev1.LocalObjectReference{Name: "rocketchat-secret"},
+		Key:                  "token",
+	}
+	tokenIDSelector := corev1.SecretKeySelector{
+		LocalObjectReference: corev1.LocalObjectReference{Name: "rocketchat-secret"},
+		Key:                  "tokenID",
+	}
+
+	baseCfg := func() alertmanagerConfig {
+		return alertmanagerConfig{
+			Route: &route{
+				Receiver: "null",
+			},
+			Receivers: []*receiver{{Name: "null"}},
+		}
+	}
+
+	amConfigWith := func(rc ...monitoringv1alpha1.RocketChatConfig) map[string]*monitoringv1alpha1.AlertmanagerConfig {
+		return map[string]*monitoringv1alpha1.AlertmanagerConfig{
+			"mynamespace": {
+				ObjectMeta: metav1.ObjectMeta{
+					Name:      "myamc",
+					Namespace: "mynamespace",
+				},
+				Spec: monitoringv1alpha1.AlertmanagerConfigSpec{
+					Route: &monitoringv1alpha1.Route{
+						Receiver: "test",
+					},
+					Receivers: []monitoringv1alpha1.Receiver{{
+						Name:              "test",
+						RocketChatConfigs: rc,
+					}},
+				},
+			},
+		}
+	}
+
+	testCases := []testCase{
+		{
+			name:       "CR with RocketChatConfig with required fields",
+			amVersion:  &version28,
+			kclient:    fake.NewClientset(rocketChatSecret),
+			baseConfig: baseCfg(),
+			amConfigs: amConfigWith(monitoringv1alpha1.RocketChatConfig{
+				Token:   tokenSelector,
+				TokenID: tokenIDSelector,
+			}),
+			golden: "CR_with_RocketChatConfig_Required_Fields.golden",
+		},
+		{
+			name:       "CR with RocketChatConfig with all fields",
+			amVersion:  &version28,
+			kclient:    fake.NewClientset(rocketChatSecret),
+			baseConfig: baseCfg(),
+			amConfigs: amConfigWith(monitoringv1alpha1.RocketChatConfig{
+				SendResolved: new(true),
+				APIURL:       new(monitoringv1alpha1.URL("https://rocketchat.example.com")),
+				Channel:      new("#alerts"),
+				Token:        tokenSelector,
+				TokenID:      tokenIDSelector,
+				Color:        new("red"),
+				Emoji:        new(":warning:"),
+				IconURL:      new("https://example.com/icon.png"),
+				Text:         new("{{ .CommonAnnotations.description }}"),
+				Title:        new("{{ .CommonLabels.alertname }}"),
+				TitleLink:    new("https://example.com/alerts"),
+				Fields: []monitoringv1alpha1.RocketChatFieldConfig{
+					{
+						Short: new(true),
+						Title: new("Severity"),
+						Value: new("{{ .CommonLabels.severity }}"),
+					},
+					{
+						Title: new("Instance"),
+						Value: new("{{ .CommonLabels.instance }}"),
+					},
+				},
+				ShortFields: new(true),
+				ImageURL:    new("https://example.com/image.png"),
+				ThumbURL:    new("https://example.com/thumb.png"),
+				LinkNames:   new(true),
+			}),
+			golden: "CR_with_RocketChatConfig_All_Fields.golden",
+		},
+		{
+			name:       "CR with RocketChatConfig with send resolved disabled",
+			amVersion:  &version28,
+			kclient:    fake.NewClientset(rocketChatSecret),
+			baseConfig: baseCfg(),
+			amConfigs: amConfigWith(monitoringv1alpha1.RocketChatConfig{
+				SendResolved: new(false),
+				Channel:      new("#alerts"),
+				Token:        tokenSelector,
+				TokenID:      tokenIDSelector,
+			}),
+			golden: "CR_with_RocketChatConfig_Send_Resolved_Disabled.golden",
+		},
+		{
+			name:       "CR with RocketChatConfig with actions",
+			amVersion:  &version28,
+			kclient:    fake.NewClientset(rocketChatSecret),
+			baseConfig: baseCfg(),
+			amConfigs: amConfigWith(monitoringv1alpha1.RocketChatConfig{
+				Token:   tokenSelector,
+				TokenID: tokenIDSelector,
+				Actions: []monitoringv1alpha1.RocketChatActionConfig{
+					{
+						Text: new("Open runbook"),
+						URL:  new("https://example.com/runbook"),
+					},
+					{
+						Text: new("Acknowledge"),
+						Msg:  new("ack {{ .CommonLabels.alertname }}"),
+					},
+				},
+			}),
+			golden: "CR_with_RocketChatConfig_Actions.golden",
+		},
+		{
+			name:       "CR with RocketChatConfig with messageText",
+			amVersion:  &version35,
+			kclient:    fake.NewClientset(rocketChatSecret),
+			baseConfig: baseCfg(),
+			amConfigs: amConfigWith(monitoringv1alpha1.RocketChatConfig{
+				Token:       tokenSelector,
+				TokenID:     tokenIDSelector,
+				MessageText: new("{{ .CommonAnnotations.summary }}"),
+			}),
+			golden: "CR_with_RocketChatConfig_MessageText.golden",
+		},
+		{
+			name:       "CR with RocketChatConfig missing token secret",
+			amVersion:  &version28,
+			kclient:    fake.NewClientset(),
+			baseConfig: baseCfg(),
+			amConfigs: amConfigWith(monitoringv1alpha1.RocketChatConfig{
+				Token:   tokenSelector,
+				TokenID: tokenIDSelector,
+			}),
+			expectedError: true,
+		},
+		{
+			name:       "CR with RocketChatConfig missing token key in secret",
+			amVersion:  &version28,
+			kclient:    fake.NewClientset(rocketChatSecret),
+			baseConfig: baseCfg(),
+			amConfigs: amConfigWith(monitoringv1alpha1.RocketChatConfig{
+				Token: corev1.SecretKeySelector{
+					LocalObjectReference: corev1.LocalObjectReference{Name: "rocketchat-secret"},
+					Key:                  "nonexistent",
+				},
+				TokenID: tokenIDSelector,
+			}),
+			expectedError: true,
+		},
+		{
+			name:       "CR with RocketChatConfig missing token ID key in secret",
+			amVersion:  &version28,
+			kclient:    fake.NewClientset(rocketChatSecret),
+			baseConfig: baseCfg(),
+			amConfigs: amConfigWith(monitoringv1alpha1.RocketChatConfig{
+				Token: tokenSelector,
+				TokenID: corev1.SecretKeySelector{
+					LocalObjectReference: corev1.LocalObjectReference{Name: "rocketchat-secret"},
+					Key:                  "nonexistent",
+				},
+			}),
+			expectedError: true,
+		},
+	}
+
+	logger := newNopLogger(t)
+	for _, tc := range testCases {
+		t.Run(tc.name, func(t *testing.T) {
+			store := assets.NewStoreBuilder(tc.kclient.CoreV1(), tc.kclient.CoreV1())
+
+			if tc.amVersion == nil {
+				version, err := semver.ParseTolerant("v0.28.0")
+				require.NoError(t, err)
+				tc.amVersion = &version
+			}
+
+			cb := NewConfigBuilder(logger, *tc.amVersion, store,
+				&monitoringv1.Alertmanager{
+					ObjectMeta: metav1.ObjectMeta{Namespace: "alertmanager-namespace"},
+					Spec:       monitoringv1.AlertmanagerSpec{AlertmanagerConfigMatcherStrategy: tc.matcherStrategy},
+				},
+			)
+			cb.cfg = &tc.baseConfig
+
+			if tc.expectedError {
+				require.Error(t, cb.AddAlertmanagerConfigs(context.Background(), tc.amConfigs))
+				return
+			}
+			require.NoError(t, cb.AddAlertmanagerConfigs(context.Background(), tc.amConfigs))
+
+			cfgBytes, err := cb.MarshalJSON()
+			require.NoError(t, err)
+
+			// Verify the generated yaml is as expected
+			golden.Assert(t, string(cfgBytes), tc.golden)
+
+			// Verify the generated config is something that Alertmanager will be happy with
+			_, err = alertmanagerConfigFromBytes(cfgBytes)
+			require.NoError(t, err)
+		})
+	}
+}
+
+func TestGenerateConfigSNSReceiver(t *testing.T) {
+	type testCase struct {
+		name            string
+		kclient         kubernetes.Interface
+		baseConfig      alertmanagerConfig
+		amVersion       *semver.Version
+		matcherStrategy monitoringv1.AlertmanagerConfigMatcherStrategy
+		amConfigs       map[string]*monitoringv1alpha1.AlertmanagerConfig
+		golden          string
+		expectedError   bool
+	}
+
+	version31, err := semver.ParseTolerant("v0.31.0")
+	require.NoError(t, err)
+
+	version33, err := semver.ParseTolerant("v0.33.0")
+	require.NoError(t, err)
+
+	version34, err := semver.ParseTolerant("v0.34.0")
+	require.NoError(t, err)
+
+	testCases := []testCase{
+		{
+			name: "CR with SNS Receiver with Access and Key",
+			kclient: fake.NewClientset(
+				&corev1.Secret{
+					ObjectMeta: metav1.ObjectMeta{
+						Name:      "am-sns-test",
+						Namespace: "mynamespace",
+					},
+					Data: map[string][]byte{
+						"key":    []byte("xyz"),
+						"secret": []byte("123"),
+					},
+				}),
+			baseConfig: alertmanagerConfig{
+				Route: &route{
+					Receiver: "null",
+				},
+				Receivers: []*receiver{{Name: "null"}},
+			},
+			amConfigs: map[string]*monitoringv1alpha1.AlertmanagerConfig{
+				"mynamespace": {
+					ObjectMeta: metav1.ObjectMeta{
+						Name:      "myamc",
+						Namespace: "mynamespace",
+					},
+					Spec: monitoringv1alpha1.AlertmanagerConfigSpec{
+						Route: &monitoringv1alpha1.Route{
+							Receiver: "test",
+						},
+						Receivers: []monitoringv1alpha1.Receiver{{
+							Name: "test",
+							SNSConfigs: []monitoringv1alpha1.SNSConfig{
+								{
+									ApiURL: new("https://sns.us-east-2.amazonaws.com"),
+									Sigv4: &monitoringv1.Sigv4{
+										Region: "us-east-2",
+										AccessKey: &corev1.SecretKeySelector{
+											LocalObjectReference: corev1.LocalObjectReference{
+												Name: "am-sns-test",
+											},
+											Key: "key",
+										},
+										SecretKey: &corev1.SecretKeySelector{
+											LocalObjectReference: corev1.LocalObjectReference{
+												Name: "am-sns-test",
+											},
+											Key: "secret",
+										},
+									},
+									TopicARN: new("test-topicARN"),
+								},
+							},
+						}},
+					},
+				},
+			},
+			golden: "CR_with_SNS_Receiver_with_Access_and_Key.golden",
+		},
+		{
+			name: "CR with SNS Receiver with roleARN",
+			kclient: fake.NewClientset(
+				&corev1.Secret{
+					ObjectMeta: metav1.ObjectMeta{
+						Name:      "am-sns-test",
+						Namespace: "mynamespace",
+					},
+					Data: map[string][]byte{
+						"key":    []byte("xyz"),
+						"secret": []byte("123"),
+					},
+				}),
+			baseConfig: alertmanagerConfig{
+				Route: &route{
+					Receiver: "null",
+				},
+				Receivers: []*receiver{{Name: "null"}},
+			},
+			amConfigs: map[string]*monitoringv1alpha1.AlertmanagerConfig{
+				"mynamespace": {
+					ObjectMeta: metav1.ObjectMeta{
+						Name:      "myamc",
+						Namespace: "mynamespace",
+					},
+					Spec: monitoringv1alpha1.AlertmanagerConfigSpec{
+						Route: &monitoringv1alpha1.Route{
+							Receiver: "test",
+						},
+						Receivers: []monitoringv1alpha1.Receiver{{
+							Name: "test",
+							SNSConfigs: []monitoringv1alpha1.SNSConfig{
+								{
+									ApiURL: new("https://sns.us-east-2.amazonaws.com"),
+									Sigv4: &monitoringv1.Sigv4{
+										Region:  "us-east-2",
+										RoleArn: "test-roleARN",
+									},
+									TopicARN: new("test-topicARN"),
+								},
+							},
+						}},
+					},
+				},
+			},
+			golden: "CR_with_SNS_Receiver_with_roleARN.golden",
+		},
+		{
+			name:      "CR with SNS Receiver with roleARN and externalId",
+			amVersion: &version34,
+			kclient: fake.NewClientset(
+				&corev1.Secret{
+					ObjectMeta: metav1.ObjectMeta{
+						Name:      "am-sns-test",
+						Namespace: "mynamespace",
+					},
+					Data: map[string][]byte{
+						"key":    []byte("xyz"),
+						"secret": []byte("123"),
+					},
+				}),
+			baseConfig: alertmanagerConfig{
+				Route: &route{
+					Receiver: "null",
+				},
+				Receivers: []*receiver{{Name: "null"}},
+			},
+			amConfigs: map[string]*monitoringv1alpha1.AlertmanagerConfig{
+				"mynamespace": {
+					ObjectMeta: metav1.ObjectMeta{
+						Name:      "myamc",
+						Namespace: "mynamespace",
+					},
+					Spec: monitoringv1alpha1.AlertmanagerConfigSpec{
+						Route: &monitoringv1alpha1.Route{
+							Receiver: "test",
+						},
+						Receivers: []monitoringv1alpha1.Receiver{{
+							Name: "test",
+							SNSConfigs: []monitoringv1alpha1.SNSConfig{
+								{
+									ApiURL: new("https://sns.us-east-2.amazonaws.com"),
+									Sigv4: &monitoringv1.Sigv4{
+										Region:     "us-east-2",
+										RoleArn:    "test-roleARN",
+										ExternalID: "test-externalId",
+									},
+									TopicARN: new("test-topicARN"),
+								},
+							},
+						}},
+					},
+				},
+			},
+			golden: "CR_with_SNS_Receiver_with_roleARN_and_externalId.golden",
+		},
+		{
+			name:      "CR with SNS Receiver with roleARN and externalId in old am version",
+			amVersion: &version31,
+			kclient: fake.NewClientset(
+				&corev1.Secret{
+					ObjectMeta: metav1.ObjectMeta{
+						Name:      "am-sns-test",
+						Namespace: "mynamespace",
+					},
+					Data: map[string][]byte{
+						"key":    []byte("xyz"),
+						"secret": []byte("123"),
+					},
+				}),
+			baseConfig: alertmanagerConfig{
+				Route: &route{
+					Receiver: "null",
+				},
+				Receivers: []*receiver{{Name: "null"}},
+			},
+			amConfigs: map[string]*monitoringv1alpha1.AlertmanagerConfig{
+				"mynamespace": {
+					ObjectMeta: metav1.ObjectMeta{
+						Name:      "myamc",
+						Namespace: "mynamespace",
+					},
+					Spec: monitoringv1alpha1.AlertmanagerConfigSpec{
+						Route: &monitoringv1alpha1.Route{
+							Receiver: "test",
+						},
+						Receivers: []monitoringv1alpha1.Receiver{{
+							Name: "test",
+							SNSConfigs: []monitoringv1alpha1.SNSConfig{
+								{
+									ApiURL: new("https://sns.us-east-2.amazonaws.com"),
+									Sigv4: &monitoringv1.Sigv4{
+										Region:     "us-east-2",
+										RoleArn:    "test-roleARN",
+										ExternalID: "test-externalId",
+									},
+									TopicARN: new("test-topicARN"),
+								},
+							},
+						}},
+					},
+				},
+			},
+			golden: "CR_with_SNS_Receiver_with_roleARN_and_externalId_in_old_amVersion.golden",
+		},
+		{
+			name:      "CR with SNS Receiver with useAWSHTTPClient",
+			amVersion: &version33,
+			kclient:   fake.NewClientset(),
+			baseConfig: alertmanagerConfig{
+				Route: &route{
+					Receiver: "null",
+				},
+				Receivers: []*receiver{{Name: "null"}},
+			},
+			amConfigs: map[string]*monitoringv1alpha1.AlertmanagerConfig{
+				"mynamespace": {
+					ObjectMeta: metav1.ObjectMeta{
+						Name:      "myamc",
+						Namespace: "mynamespace",
+					},
+					Spec: monitoringv1alpha1.AlertmanagerConfigSpec{
+						Route: &monitoringv1alpha1.Route{
+							Receiver: "test",
+						},
+						Receivers: []monitoringv1alpha1.Receiver{{
+							Name: "test",
+							SNSConfigs: []monitoringv1alpha1.SNSConfig{
+								{
+									ApiURL:           new("https://sns.us-east-2.amazonaws.com"),
+									TopicARN:         new("test-topicARN"),
+									UseAWSHTTPClient: new(true),
+								},
+							},
+						}},
+					},
+				},
+			},
+			golden: "CR_with_SNS_Receiver_with_useAWSHTTPClient.golden",
+		},
+		{
+			name:      "CR with SNS Receiver with useAWSHTTPClient in old am version",
+			amVersion: &version31,
+			kclient:   fake.NewClientset(),
+			baseConfig: alertmanagerConfig{
+				Route: &route{
+					Receiver: "null",
+				},
+				Receivers: []*receiver{{Name: "null"}},
+			},
+			amConfigs: map[string]*monitoringv1alpha1.AlertmanagerConfig{
+				"mynamespace": {
+					ObjectMeta: metav1.ObjectMeta{
+						Name:      "myamc",
+						Namespace: "mynamespace",
+					},
+					Spec: monitoringv1alpha1.AlertmanagerConfigSpec{
+						Route: &monitoringv1alpha1.Route{
+							Receiver: "test",
+						},
+						Receivers: []monitoringv1alpha1.Receiver{{
+							Name: "test",
+							SNSConfigs: []monitoringv1alpha1.SNSConfig{
+								{
+									ApiURL:           new("https://sns.us-east-2.amazonaws.com"),
+									TopicARN:         new("test-topicARN"),
+									UseAWSHTTPClient: new(true),
+								},
+							},
+						}},
+					},
+				},
+			},
+			golden: "CR_with_SNS_Receiver_with_useAWSHTTPClient_in_old_amVersion.golden",
+		},
+	}
+
+	logger := newNopLogger(t)
+	for _, tc := range testCases {
+		t.Run(tc.name, func(t *testing.T) {
+			store := assets.NewStoreBuilder(tc.kclient.CoreV1(), tc.kclient.CoreV1())
+
+			if tc.amVersion == nil {
+				version, err := semver.ParseTolerant("v0.22.2")
+				require.NoError(t, err)
+				tc.amVersion = &version
+			}
+
+			cb := NewConfigBuilder(logger, *tc.amVersion, store,
+				&monitoringv1.Alertmanager{
+					ObjectMeta: metav1.ObjectMeta{Namespace: "alertmanager-namespace"},
+					Spec:       monitoringv1.AlertmanagerSpec{AlertmanagerConfigMatcherStrategy: tc.matcherStrategy},
+				},
+			)
+			cb.cfg = &tc.baseConfig
+
+			if tc.expectedError {
+				require.Error(t, cb.AddAlertmanagerConfigs(context.Background(), tc.amConfigs))
+				return
+			}
+			require.NoError(t, cb.AddAlertmanagerConfigs(context.Background(), tc.amConfigs))
+
+			cfgBytes, err := cb.MarshalJSON()
+			require.NoError(t, err)
+
+			// Verify the generated yaml is as expected
+			golden.Assert(t, string(cfgBytes), tc.golden)
+
+			// Verify the generated config is something that Alertmanager will be happy with
+			_, err = alertmanagerConfigFromBytes(cfgBytes)
+			require.NoError(t, err)
+		})
+	}
+}
+
 func TestSanitizeConfig(t *testing.T) {
 	logger := newNopLogger(t)
 	versionFileURLAllowed := semver.Version{Major: 0, Minor: 22}
@@ -4890,8 +6069,8 @@ func TestSanitizeConfig(t *testing.T) {
 	versionTelegramBotTokenFileAllowed := semver.Version{Major: 0, Minor: 26}
 	versionTelegramBotTokenFileNotAllowed := semver.Version{Major: 0, Minor: 25}
 
-	versionTelegramMessageThreadIDAllowed := semver.Version{Major: 0, Minor: 26}
-	versionTelegramMessageThreadIDNotAllowed := semver.Version{Major: 0, Minor: 25}
+	versionTelegramMessageThreadIDAllowed := semver.Version{Major: 0, Minor: 28}
+	versionTelegramMessageThreadIDNotAllowed := semver.Version{Major: 0, Minor: 27}
 
 	versionTelegramChatIDFileAllowed := semver.Version{Major: 0, Minor: 31}
 	versionTelegramChatIDFileNotAllowed := semver.Version{Major: 0, Minor: 30}
@@ -4901,15 +6080,6 @@ func TestSanitizeConfig(t *testing.T) {
 
 	versionSMTPTLSConfigAllowed := semver.Version{Major: 0, Minor: 28}
 	versionSMTPTLSConfigNotAllowed := semver.Version{Major: 0, Minor: 27}
-
-	versionMattermostConfigAllowed := semver.Version{Major: 0, Minor: 30}
-	versionMattermostConfigNotAllowed := semver.Version{Major: 0, Minor: 29}
-
-	versionMattermostEmptyWebhookURLAllowed := semver.Version{Major: 0, Minor: 32}
-	versionMattermostEmptyWebhookURLNotAllowed := semver.Version{Major: 0, Minor: 31}
-
-	versionMattermostConfigTopLevelAttachmentAllowed := semver.Version{Major: 0, Minor: 32}
-	versionMattermostConfigTopLevelAttachmentNotAllowed := semver.Version{Major: 0, Minor: 31}
 
 	versionTimeoutConfigAllowed := semver.Version{Major: 0, Minor: 30}
 	versionTimeoutConfigNotAllowed := semver.Version{Major: 0, Minor: 29}
@@ -5598,12 +6768,13 @@ func TestSanitizeConfig(t *testing.T) {
 							{
 								ChatID:          12345,
 								MessageThreadID: 123,
+								BotToken:        "test",
 							},
 						},
 					},
 				},
 			},
-			expectErr: true,
+			golden: "message_thread_id_is_dropped_for_unsupported_versions.golden",
 		},
 		{
 			name:           "chat_id_file is presented along with chat_id",
@@ -5766,196 +6937,6 @@ func TestSanitizeConfig(t *testing.T) {
 			golden: "summary_add_in_supported_versions_for_MSTeams_config.golden",
 		},
 		{
-			name:           "Test config version mattermost allowed",
-			againstVersion: versionMattermostConfigAllowed,
-			in: &alertmanagerConfig{
-				Receivers: []*receiver{
-					{
-						MattermostConfigs: []*mattermostConfig{
-							{
-								WebhookURL: "http://www.test.com",
-								Text:       "test text",
-							},
-						},
-					},
-				},
-			},
-			golden: "test_config_version_mattermost_allowed.golden",
-		},
-		{
-			name:           "Test drop config version mattermost not allowed",
-			againstVersion: versionMattermostConfigNotAllowed,
-			in: &alertmanagerConfig{
-				Receivers: []*receiver{
-					{
-						MattermostConfigs: []*mattermostConfig{
-							{
-								WebhookURL: "http://www.test.com",
-								Text:       "test text",
-							},
-						},
-					},
-				},
-			},
-			expectErr: true,
-		},
-		{
-			name:           "Test webhook_url takes precedence in mattermost config",
-			againstVersion: versionMattermostConfigAllowed,
-			in: &alertmanagerConfig{
-				Receivers: []*receiver{
-					{
-						MattermostConfigs: []*mattermostConfig{
-							{
-								WebhookURL:     "http://www.test.com",
-								WebhookURLFile: "/test",
-								Text:           "test text",
-							},
-						},
-					},
-				},
-			},
-			golden: "test_webhook_url_takes_precedence_in_mattermost_config.golden",
-		},
-		{
-			name:           "Test mattermost empty webhook_url supported version",
-			againstVersion: versionMattermostEmptyWebhookURLAllowed,
-			in: &alertmanagerConfig{
-				Global: &globalConfig{
-					MattermostWebhookURL: &commoncfg.URL{
-						URL: &url.URL{
-							Host: "www.test.com",
-						}},
-				},
-				Receivers: []*receiver{
-					{
-						MattermostConfigs: []*mattermostConfig{
-							{
-								Text: "test text",
-							},
-						},
-					},
-				},
-			},
-			golden: "test_mattermost_empty_webhook_url_supported_version.golden",
-		},
-		{
-			name:           "Test mattermost empty webhook_url unsupported version",
-			againstVersion: versionMattermostEmptyWebhookURLNotAllowed,
-			in: &alertmanagerConfig{
-				Global: &globalConfig{
-					MattermostWebhookURL: &commoncfg.URL{
-						URL: &url.URL{
-							Host: "www.test.com",
-						}},
-				},
-				Receivers: []*receiver{
-					{
-						MattermostConfigs: []*mattermostConfig{
-							{
-								Text: "test text",
-							},
-						},
-					},
-				},
-			},
-			expectErr: true,
-		},
-		{
-			name:           "Test text is optional in mattermost config",
-			againstVersion: versionMattermostConfigAllowed,
-			in: &alertmanagerConfig{
-				Receivers: []*receiver{
-					{
-						MattermostConfigs: []*mattermostConfig{
-							{
-								WebhookURL: "http://www.test.com",
-							},
-						},
-					},
-				},
-			},
-			golden: "test_mattermos_text_is_optional.golden",
-		},
-		{
-			name:           "Test mattermost top level attachmend config in supported version",
-			againstVersion: versionMattermostConfigTopLevelAttachmentAllowed,
-			in: &alertmanagerConfig{
-				Receivers: []*receiver{
-					{
-						MattermostConfigs: []*mattermostConfig{
-							{
-								WebhookURL: "http://www.test.com",
-								AuthorName: "test author",
-							},
-						},
-					},
-				},
-			},
-			golden: "test_mattermost_top_level_attachment_config_in_supported_version.golden",
-		},
-		{
-			name:           "Test mattermost top level attachmend config in unsupported version",
-			againstVersion: versionMattermostConfigTopLevelAttachmentNotAllowed,
-			in: &alertmanagerConfig{
-				Receivers: []*receiver{
-					{
-						MattermostConfigs: []*mattermostConfig{
-							{
-								WebhookURL: "http://www.test.com",
-								AuthorName: "test author",
-							},
-						},
-					},
-				},
-			},
-			golden: "test_mattermost_top_level_attachment_config_in_unsupported_version.golden",
-		},
-		{
-			name:           "Test mattermost top level attachmend config fields in supported version",
-			againstVersion: versionMattermostConfigTopLevelAttachmentAllowed,
-			in: &alertmanagerConfig{
-				Receivers: []*receiver{
-					{
-						MattermostConfigs: []*mattermostConfig{
-							{
-								WebhookURL: "http://www.test.com",
-								Fields: []mattermostField{
-									{
-										Title: "foo",
-										Value: "bar",
-									},
-								},
-							},
-						},
-					},
-				},
-			},
-			golden: "test_mattermost_top_level_attachment_config_fields_in_supported_version.golden",
-		},
-		{
-			name:           "Test mattermost top level attachmend config in unsupported version",
-			againstVersion: versionMattermostConfigTopLevelAttachmentNotAllowed,
-			in: &alertmanagerConfig{
-				Receivers: []*receiver{
-					{
-						MattermostConfigs: []*mattermostConfig{
-							{
-								WebhookURL: "http://www.test.com",
-								Fields: []mattermostField{
-									{
-										Title: "foo",
-										Value: "bar",
-									},
-								},
-							},
-						},
-					},
-				},
-			},
-			golden: "test_mattermost_top_level_attachment_config_fields_in_unsupported_version.golden",
-		},
-		{
 			name:           "Test timeout is dropped in pagerduty config for unsupported versions",
 			againstVersion: versionTimeoutConfigNotAllowed,
 
@@ -5964,7 +6945,7 @@ func TestSanitizeConfig(t *testing.T) {
 					{
 						PagerdutyConfigs: []*pagerdutyConfig{
 							{
-								Timeout: ptr.To(model.Duration(time.Minute)),
+								Timeout: new(model.Duration(time.Minute)),
 							},
 						},
 					},
@@ -5980,7 +6961,7 @@ func TestSanitizeConfig(t *testing.T) {
 					{
 						PagerdutyConfigs: []*pagerdutyConfig{
 							{
-								Timeout: ptr.To(model.Duration(time.Minute)),
+								Timeout: new(model.Duration(time.Minute)),
 							},
 						},
 					},
@@ -6661,190 +7642,7 @@ func TestTimeInterval(t *testing.T) {
 		})
 	}
 }
-func TestSanitizePushoverReceiverConfig(t *testing.T) {
-	logger := newNopLogger(t)
 
-	for _, tc := range []struct {
-		name           string
-		againstVersion semver.Version
-		in             *alertmanagerConfig
-		expectErr      bool
-		golden         string
-	}{
-		{
-			name:           "Test pushover user_key/token takes precedence in pushover config",
-			againstVersion: semver.Version{Major: 0, Minor: 26},
-			in: &alertmanagerConfig{
-				Receivers: []*receiver{
-					{
-						PushoverConfigs: []*pushoverConfig{
-							{
-								UserKey:     "foo",
-								UserKeyFile: "/path/use_key_file",
-								Token:       "bar",
-								TokenFile:   "/path/token_file",
-							},
-						},
-					},
-				},
-			},
-			golden: "test_pushover_user_key_token_takes_precedence_in_pushover_config.golden",
-		},
-		{
-			name:           "Test pushover token or token_file must be configured",
-			againstVersion: semver.Version{Major: 0, Minor: 26},
-			in: &alertmanagerConfig{
-				Receivers: []*receiver{
-					{
-						PushoverConfigs: []*pushoverConfig{
-							{
-								UserKey: "foo",
-							},
-						},
-					},
-				},
-			},
-			expectErr: true,
-		},
-		{
-			name:           "Test pushover user_key or user_key_file must be configured",
-			againstVersion: semver.Version{Major: 0, Minor: 26},
-			in: &alertmanagerConfig{
-				Receivers: []*receiver{
-					{
-						PushoverConfigs: []*pushoverConfig{
-							{
-								Token: "bar",
-							},
-						},
-					},
-				},
-			},
-			expectErr: true,
-		},
-		{
-			name:           "Test pushover user_key/token_file dropped in pushover config for unsupported versions",
-			againstVersion: semver.Version{Major: 0, Minor: 25},
-			in: &alertmanagerConfig{
-				Receivers: []*receiver{
-					{
-						PushoverConfigs: []*pushoverConfig{
-							{
-								UserKey:   "foo",
-								TokenFile: "/path/token_file",
-							},
-						},
-					},
-				},
-			},
-			expectErr: true,
-		},
-		{
-			name:           "Test pushover user_key_file/token dropped in pushover config for unsupported versions",
-			againstVersion: semver.Version{Major: 0, Minor: 25},
-			in: &alertmanagerConfig{
-				Receivers: []*receiver{
-					{
-						PushoverConfigs: []*pushoverConfig{
-							{
-								UserKeyFile: "/path/use_key_file",
-								Token:       "bar",
-							},
-						},
-					},
-				},
-			},
-			expectErr: true,
-		},
-		{
-			name:           "Test pushover HTML and Monospace are mutually exclusive",
-			againstVersion: semver.Version{Major: 0, Minor: 29},
-			in: &alertmanagerConfig{
-				Receivers: []*receiver{
-					{
-						PushoverConfigs: []*pushoverConfig{
-							{
-								UserKey:   "foo",
-								Token:     "bar",
-								HTML:      new(true),
-								Monospace: new(true),
-							},
-						},
-					},
-				},
-			},
-			expectErr: true,
-		},
-		{
-			name:           "Test pushover HTML allowed without Monospace",
-			againstVersion: semver.Version{Major: 0, Minor: 29},
-			in: &alertmanagerConfig{
-				Receivers: []*receiver{
-					{
-						PushoverConfigs: []*pushoverConfig{
-							{
-								UserKey: "foo",
-								Token:   "bar",
-								HTML:    new(true),
-							},
-						},
-					},
-				},
-			},
-			golden: "test_pushover_html_allowed_without_monospace.golden",
-		},
-		{
-			name:           "Test pushover Monospace allowed without HTML",
-			againstVersion: semver.Version{Major: 0, Minor: 29},
-			in: &alertmanagerConfig{
-				Receivers: []*receiver{
-					{
-						PushoverConfigs: []*pushoverConfig{
-							{
-								UserKey:   "foo",
-								Token:     "bar",
-								Monospace: new(true),
-							},
-						},
-					},
-				},
-			},
-			golden: "test_pushover_monospace_allowed_without_html.golden",
-		},
-		{
-			name:           "Test pushover Monospace dropped in unsupported versions",
-			againstVersion: semver.Version{Major: 0, Minor: 28},
-			in: &alertmanagerConfig{
-				Receivers: []*receiver{
-					{
-						PushoverConfigs: []*pushoverConfig{
-							{
-								UserKey:   "foo",
-								Token:     "bar",
-								Monospace: new(true),
-							},
-						},
-					},
-				},
-			},
-			golden: "test_pushover_monospace_dropped_unsupported_version.golden",
-		},
-	} {
-		t.Run(tc.name, func(t *testing.T) {
-			err := tc.in.sanitize(tc.againstVersion, logger)
-			if tc.expectErr {
-				require.Error(t, err)
-				return
-			}
-			require.NoError(t, err)
-
-			amConfigs, err := yaml.Marshal(tc.in)
-			require.NoError(t, err)
-
-			golden.Assert(t, string(amConfigs), tc.golden)
-		})
-	}
-}
 func TestSanitizeEmailConfig(t *testing.T) {
 	logger := newNopLogger(t)
 
@@ -7246,7 +8044,7 @@ func TestSanitizeWebhookConfig(t *testing.T) {
 					{
 						WebhookConfigs: []*webhookConfig{
 							{
-								Timeout: ptr.To(model.Duration(time.Minute)),
+								Timeout: new(model.Duration(time.Minute)),
 							},
 						},
 					},
@@ -7262,7 +8060,7 @@ func TestSanitizeWebhookConfig(t *testing.T) {
 					{
 						WebhookConfigs: []*webhookConfig{
 							{
-								Timeout: ptr.To(model.Duration(time.Minute)),
+								Timeout: new(model.Duration(time.Minute)),
 							},
 						},
 					},
@@ -7553,6 +8351,164 @@ func TestSanitizePushoverConfig(t *testing.T) {
 			},
 			golden: "test_pushover_valid_url_passes.golden",
 		},
+		{
+			name:           "Test pushover user_key/token takes precedence in pushover config",
+			againstVersion: semver.Version{Major: 0, Minor: 26},
+			in: &alertmanagerConfig{
+				Receivers: []*receiver{
+					{
+						PushoverConfigs: []*pushoverConfig{
+							{
+								UserKey:     "foo",
+								UserKeyFile: "/path/use_key_file",
+								Token:       "bar",
+								TokenFile:   "/path/token_file",
+							},
+						},
+					},
+				},
+			},
+			golden: "test_pushover_user_key_token_takes_precedence_in_pushover_config.golden",
+		},
+		{
+			name:           "Test pushover token or token_file must be configured",
+			againstVersion: semver.Version{Major: 0, Minor: 26},
+			in: &alertmanagerConfig{
+				Receivers: []*receiver{
+					{
+						PushoverConfigs: []*pushoverConfig{
+							{
+								UserKey: "foo",
+							},
+						},
+					},
+				},
+			},
+			expectErr: true,
+		},
+		{
+			name:           "Test pushover user_key or user_key_file must be configured",
+			againstVersion: semver.Version{Major: 0, Minor: 26},
+			in: &alertmanagerConfig{
+				Receivers: []*receiver{
+					{
+						PushoverConfigs: []*pushoverConfig{
+							{
+								Token: "bar",
+							},
+						},
+					},
+				},
+			},
+			expectErr: true,
+		},
+		{
+			name:           "Test pushover user_key/token_file dropped in pushover config for unsupported versions",
+			againstVersion: semver.Version{Major: 0, Minor: 25},
+			in: &alertmanagerConfig{
+				Receivers: []*receiver{
+					{
+						PushoverConfigs: []*pushoverConfig{
+							{
+								UserKey:   "foo",
+								TokenFile: "/path/token_file",
+							},
+						},
+					},
+				},
+			},
+			expectErr: true,
+		},
+		{
+			name:           "Test pushover user_key_file/token dropped in pushover config for unsupported versions",
+			againstVersion: semver.Version{Major: 0, Minor: 25},
+			in: &alertmanagerConfig{
+				Receivers: []*receiver{
+					{
+						PushoverConfigs: []*pushoverConfig{
+							{
+								UserKeyFile: "/path/use_key_file",
+								Token:       "bar",
+							},
+						},
+					},
+				},
+			},
+			expectErr: true,
+		},
+		{
+			name:           "Test pushover HTML and Monospace are mutually exclusive",
+			againstVersion: semver.Version{Major: 0, Minor: 29},
+			in: &alertmanagerConfig{
+				Receivers: []*receiver{
+					{
+						PushoverConfigs: []*pushoverConfig{
+							{
+								UserKey:   "foo",
+								Token:     "bar",
+								HTML:      new(true),
+								Monospace: new(true),
+							},
+						},
+					},
+				},
+			},
+			expectErr: true,
+		},
+		{
+			name:           "Test pushover HTML allowed without Monospace",
+			againstVersion: semver.Version{Major: 0, Minor: 29},
+			in: &alertmanagerConfig{
+				Receivers: []*receiver{
+					{
+						PushoverConfigs: []*pushoverConfig{
+							{
+								UserKey: "foo",
+								Token:   "bar",
+								HTML:    new(true),
+							},
+						},
+					},
+				},
+			},
+			golden: "test_pushover_html_allowed_without_monospace.golden",
+		},
+		{
+			name:           "Test pushover Monospace allowed without HTML",
+			againstVersion: semver.Version{Major: 0, Minor: 29},
+			in: &alertmanagerConfig{
+				Receivers: []*receiver{
+					{
+						PushoverConfigs: []*pushoverConfig{
+							{
+								UserKey:   "foo",
+								Token:     "bar",
+								Monospace: new(true),
+							},
+						},
+					},
+				},
+			},
+			golden: "test_pushover_monospace_allowed_without_html.golden",
+		},
+		{
+			name:           "Test pushover Monospace dropped in unsupported versions",
+			againstVersion: semver.Version{Major: 0, Minor: 28},
+			in: &alertmanagerConfig{
+				Receivers: []*receiver{
+					{
+						PushoverConfigs: []*pushoverConfig{
+							{
+								UserKey:   "foo",
+								Token:     "bar",
+								Monospace: new(true),
+							},
+						},
+					},
+				},
+			},
+			golden: "test_pushover_monospace_dropped_unsupported_version.golden",
+		},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			err := tc.in.sanitize(tc.againstVersion, logger)
@@ -7734,6 +8690,182 @@ func TestSanitizePagerDutyConfig(t *testing.T) {
 										"subkey2": "subvalue2",
 									},
 								},
+							},
+						},
+					},
+				},
+			},
+			expectErr: true,
+		},
+		{
+			name:           "Test invalid url returns error",
+			againstVersion: semver.Version{Major: 0, Minor: 25},
+			in: &alertmanagerConfig{
+				Receivers: []*receiver{
+					{
+						PagerdutyConfigs: []*pagerdutyConfig{
+							{
+								URL: "not-a-valid-url",
+							},
+						},
+					},
+				},
+			},
+			expectErr: true,
+		},
+		{
+			name:           "Test invalid client_url returns error",
+			againstVersion: semver.Version{Major: 0, Minor: 25},
+			in: &alertmanagerConfig{
+				Receivers: []*receiver{
+					{
+						PagerdutyConfigs: []*pagerdutyConfig{
+							{
+								ClientURL: "not-a-valid-url",
+							},
+						},
+					},
+				},
+			},
+			expectErr: true,
+		},
+		{
+			name:           "Test invalid image src returns error",
+			againstVersion: semver.Version{Major: 0, Minor: 25},
+			in: &alertmanagerConfig{
+				Receivers: []*receiver{
+					{
+						PagerdutyConfigs: []*pagerdutyConfig{
+							{
+								Images: []pagerdutyImage{
+									{Src: "not-a-valid-url"},
+								},
+							},
+						},
+					},
+				},
+			},
+			expectErr: true,
+		},
+		{
+			name:           "Test invalid image href returns error",
+			againstVersion: semver.Version{Major: 0, Minor: 25},
+			in: &alertmanagerConfig{
+				Receivers: []*receiver{
+					{
+						PagerdutyConfigs: []*pagerdutyConfig{
+							{
+								Images: []pagerdutyImage{
+									{Href: "not-a-valid-url"},
+								},
+							},
+						},
+					},
+				},
+			},
+			expectErr: true,
+		},
+		{
+			name:           "Test invalid link href returns error",
+			againstVersion: semver.Version{Major: 0, Minor: 25},
+			in: &alertmanagerConfig{
+				Receivers: []*receiver{
+					{
+						PagerdutyConfigs: []*pagerdutyConfig{
+							{
+								Links: []pagerdutyLink{
+									{Href: "not-a-valid-url"},
+								},
+							},
+						},
+					},
+				},
+			},
+			expectErr: true,
+		},
+		{
+			name:           "Test valid urls pass validation",
+			againstVersion: semver.Version{Major: 0, Minor: 25},
+			in: &alertmanagerConfig{
+				Receivers: []*receiver{
+					{
+						PagerdutyConfigs: []*pagerdutyConfig{
+							{
+								URL:       "https://events.pagerduty.com/v2/enqueue",
+								ClientURL: "https://example.com/client",
+								Images: []pagerdutyImage{
+									{
+										Src:  "https://example.com/image.png",
+										Href: "https://example.com/link",
+									},
+								},
+								Links: []pagerdutyLink{
+									{Href: "https://example.com/docs"},
+								},
+							},
+						},
+					},
+				},
+			},
+			golden: "test_valid_urls_pass_validation_in_pagerduty_config.golden",
+		},
+		{
+			name:           "Test templated urls pass validation",
+			againstVersion: semver.Version{Major: 0, Minor: 25},
+			in: &alertmanagerConfig{
+				Receivers: []*receiver{
+					{
+						PagerdutyConfigs: []*pagerdutyConfig{
+							{
+								ClientURL: `{{ .CommonAnnotations.client }}`,
+								Images: []pagerdutyImage{
+									{
+										Src:  `{{ .CommonAnnotations.image }}`,
+										Href: `{{ .CommonAnnotations.link }}`,
+									},
+								},
+								Links: []pagerdutyLink{
+									{Href: `{{ .CommonAnnotations.docs }}`},
+								},
+							},
+						},
+					},
+				},
+			},
+			golden: "test_templated_urls_pass_validation_in_pagerduty_config.golden",
+		},
+		{
+			// URL templates calling Alertmanager functions are rejected by design:
+			// the operator's validation matches Alertmanager's own load-time parse,
+			// which also rejects them (see
+			// https://github.com/prometheus/alertmanager/issues/5777).
+			name:           "Test templated urls with functions return error",
+			againstVersion: semver.Version{Major: 0, Minor: 25},
+			in: &alertmanagerConfig{
+				Receivers: []*receiver{
+					{
+						PagerdutyConfigs: []*pagerdutyConfig{
+							{
+								ClientURL: `{{ .CommonLabels.namespace | toUpper }}`,
+								Links: []pagerdutyLink{
+									{Href: `{{ if match "^env-" .CommonLabels.namespace }}https://env.example.com{{ else }}https://example.com{{ end }}`},
+								},
+							},
+						},
+					},
+				},
+			},
+			expectErr: true,
+		},
+		{
+			name:           "Test invalid template in client_url returns error",
+			againstVersion: semver.Version{Major: 0, Minor: 25},
+			in: &alertmanagerConfig{
+				Receivers: []*receiver{
+					{
+						PagerdutyConfigs: []*pagerdutyConfig{
+							{
+								ClientURL: `{{ .CommonAnnotations.client`,
 							},
 						},
 					},
@@ -8068,7 +9200,6 @@ func TestSanitizeDiscordConfig(t *testing.T) {
 			golden.Assert(t, string(amConfigs), tc.golden)
 		})
 	}
-
 }
 
 func TestSanitizeRocketChatConfig(t *testing.T) {
@@ -8168,6 +9299,229 @@ func TestSanitizeRocketChatConfig(t *testing.T) {
 			},
 			expectErr: true,
 		},
+		{
+			name:           "rocketchat_configs invalid api_url returns error",
+			againstVersion: versionRocketChatAllowed,
+			in: &alertmanagerConfig{
+				Receivers: []*receiver{
+					{
+						RocketChatConfigs: []*rocketChatConfig{
+							{
+								APIURL: "not-a-valid-url",
+							},
+						},
+					},
+				},
+			},
+			expectErr: true,
+		},
+		{
+			name:           "rocketchat_configs invalid title_link returns error",
+			againstVersion: versionRocketChatAllowed,
+			in: &alertmanagerConfig{
+				Receivers: []*receiver{
+					{
+						RocketChatConfigs: []*rocketChatConfig{
+							{
+								APIURL:    "http://example.com",
+								TitleLink: "not-a-valid-url",
+							},
+						},
+					},
+				},
+			},
+			expectErr: true,
+		},
+		{
+			name:           "rocketchat_configs invalid icon_url returns error",
+			againstVersion: versionRocketChatAllowed,
+			in: &alertmanagerConfig{
+				Receivers: []*receiver{
+					{
+						RocketChatConfigs: []*rocketChatConfig{
+							{
+								APIURL:  "http://example.com",
+								IconURL: "not-a-valid-url",
+							},
+						},
+					},
+				},
+			},
+			expectErr: true,
+		},
+		{
+			name:           "rocketchat_configs invalid image_url returns error",
+			againstVersion: versionRocketChatAllowed,
+			in: &alertmanagerConfig{
+				Receivers: []*receiver{
+					{
+						RocketChatConfigs: []*rocketChatConfig{
+							{
+								APIURL:   "http://example.com",
+								ImageURL: "not-a-valid-url",
+							},
+						},
+					},
+				},
+			},
+			expectErr: true,
+		},
+		{
+			name:           "rocketchat_configs invalid thumb_url returns error",
+			againstVersion: versionRocketChatAllowed,
+			in: &alertmanagerConfig{
+				Receivers: []*receiver{
+					{
+						RocketChatConfigs: []*rocketChatConfig{
+							{
+								APIURL:   "http://example.com",
+								ThumbURL: "not-a-valid-url",
+							},
+						},
+					},
+				},
+			},
+			expectErr: true,
+		},
+		{
+			name:           "rocketchat_configs invalid action url returns error",
+			againstVersion: versionRocketChatAllowed,
+			in: &alertmanagerConfig{
+				Receivers: []*receiver{
+					{
+						RocketChatConfigs: []*rocketChatConfig{
+							{
+								APIURL: "http://example.com",
+								Actions: []*rocketchatAttachmentAction{
+									{URL: "not-a-valid-url"},
+								},
+							},
+						},
+					},
+				},
+			},
+			expectErr: true,
+		},
+		{
+			name:           "rocketchat_configs invalid action image_url returns error",
+			againstVersion: versionRocketChatAllowed,
+			in: &alertmanagerConfig{
+				Receivers: []*receiver{
+					{
+						RocketChatConfigs: []*rocketChatConfig{
+							{
+								APIURL: "http://example.com",
+								Actions: []*rocketchatAttachmentAction{
+									{ImageURL: "not-a-valid-url"},
+								},
+							},
+						},
+					},
+				},
+			},
+			expectErr: true,
+		},
+		{
+			name:           "rocketchat_configs valid urls pass validation",
+			againstVersion: versionRocketChatAllowed,
+			in: &alertmanagerConfig{
+				Receivers: []*receiver{
+					{
+						RocketChatConfigs: []*rocketChatConfig{
+							{
+								APIURL:    "https://rocket.example.com/hooks/xxx",
+								TitleLink: "https://example.com/title",
+								IconURL:   "https://example.com/icon.png",
+								ImageURL:  "https://example.com/image.png",
+								ThumbURL:  "https://example.com/thumb.png",
+								Actions: []*rocketchatAttachmentAction{
+									{
+										URL:      "https://example.com/action",
+										ImageURL: "https://example.com/action-image.png",
+									},
+								},
+							},
+						},
+					},
+				},
+			},
+			golden: "rocketchat_valid_urls_pass_validation.golden",
+		},
+		{
+			name:           "rocketchat_configs templated urls pass validation",
+			againstVersion: versionRocketChatAllowed,
+			in: &alertmanagerConfig{
+				Receivers: []*receiver{
+					{
+						RocketChatConfigs: []*rocketChatConfig{
+							{
+								TitleLink: `{{ .CommonAnnotations.link }}`,
+								IconURL:   `{{ .CommonAnnotations.icon }}`,
+								ImageURL:  `{{ .CommonAnnotations.image }}`,
+								ThumbURL:  `{{ .CommonAnnotations.thumb }}`,
+								Actions: []*rocketchatAttachmentAction{
+									{
+										URL:      `{{ .CommonAnnotations.action }}`,
+										ImageURL: `{{ .CommonAnnotations.actionImage }}`,
+									},
+								},
+							},
+						},
+					},
+				},
+			},
+			golden: "rocketchat_templated_urls_pass_validation.golden",
+		},
+		{
+			name:           "rocketchat_configs invalid template in title_link returns error",
+			againstVersion: versionRocketChatAllowed,
+			in: &alertmanagerConfig{
+				Receivers: []*receiver{
+					{
+						RocketChatConfigs: []*rocketChatConfig{
+							{
+								TitleLink: `{{ .CommonAnnotations.link`,
+							},
+						},
+					},
+				},
+			},
+			expectErr: true,
+		},
+		{
+			name:           "rocketchat_configs message_text dropped for unsupported versions",
+			againstVersion: semver.Version{Major: 0, Minor: 34},
+			in: &alertmanagerConfig{
+				Receivers: []*receiver{
+					{
+						RocketChatConfigs: []*rocketChatConfig{
+							{
+								APIURL:      "http://example.com",
+								MessageText: `{{ .CommonAnnotations.summary }}`,
+							},
+						},
+					},
+				},
+			},
+			golden: "rocketchat_configs_message_text_unsupported_version.golden",
+		},
+		{
+			name:           "rocketchat_configs message_text kept for supported versions",
+			againstVersion: semver.Version{Major: 0, Minor: 35},
+			in: &alertmanagerConfig{
+				Receivers: []*receiver{
+					{
+						RocketChatConfigs: []*rocketChatConfig{
+							{
+								APIURL:      "http://example.com",
+								MessageText: `{{ .CommonAnnotations.summary }}`,
+							},
+						},
+					},
+				},
+			},
+			golden: "rocketchat_configs_message_text_supported_version.golden",
+		},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			err := tc.in.sanitize(tc.againstVersion, logger)
@@ -8187,6 +9541,15 @@ func TestSanitizeRocketChatConfig(t *testing.T) {
 }
 
 func TestSanitizeMattermostConfig(t *testing.T) {
+	versionMattermostConfigAllowed := semver.Version{Major: 0, Minor: 30}
+	versionMattermostConfigNotAllowed := semver.Version{Major: 0, Minor: 29}
+
+	versionMattermostEmptyWebhookURLAllowed := semver.Version{Major: 0, Minor: 32}
+	versionMattermostEmptyWebhookURLNotAllowed := semver.Version{Major: 0, Minor: 31}
+
+	versionMattermostConfigTopLevelAttachmentAllowed := semver.Version{Major: 0, Minor: 32}
+	versionMattermostConfigTopLevelAttachmentNotAllowed := semver.Version{Major: 0, Minor: 31}
+
 	logger := newNopLogger(t)
 	versionMattermostAllowed := semver.Version{Major: 0, Minor: 30}
 	for _, tc := range []struct {
@@ -8196,6 +9559,196 @@ func TestSanitizeMattermostConfig(t *testing.T) {
 		golden         string
 		expectErr      bool
 	}{
+		{
+			name:           "Test config version mattermost allowed",
+			againstVersion: versionMattermostConfigAllowed,
+			in: &alertmanagerConfig{
+				Receivers: []*receiver{
+					{
+						MattermostConfigs: []*mattermostConfig{
+							{
+								WebhookURL: "http://www.test.com",
+								Text:       "test text",
+							},
+						},
+					},
+				},
+			},
+			golden: "test_config_version_mattermost_allowed.golden",
+		},
+		{
+			name:           "Test drop config version mattermost not allowed",
+			againstVersion: versionMattermostConfigNotAllowed,
+			in: &alertmanagerConfig{
+				Receivers: []*receiver{
+					{
+						MattermostConfigs: []*mattermostConfig{
+							{
+								WebhookURL: "http://www.test.com",
+								Text:       "test text",
+							},
+						},
+					},
+				},
+			},
+			expectErr: true,
+		},
+		{
+			name:           "Test webhook_url takes precedence in mattermost config",
+			againstVersion: versionMattermostConfigAllowed,
+			in: &alertmanagerConfig{
+				Receivers: []*receiver{
+					{
+						MattermostConfigs: []*mattermostConfig{
+							{
+								WebhookURL:     "http://www.test.com",
+								WebhookURLFile: "/test",
+								Text:           "test text",
+							},
+						},
+					},
+				},
+			},
+			golden: "test_webhook_url_takes_precedence_in_mattermost_config.golden",
+		},
+		{
+			name:           "Test mattermost empty webhook_url supported version",
+			againstVersion: versionMattermostEmptyWebhookURLAllowed,
+			in: &alertmanagerConfig{
+				Global: &globalConfig{
+					MattermostWebhookURL: &commoncfg.URL{
+						URL: &url.URL{
+							Host: "www.test.com",
+						}},
+				},
+				Receivers: []*receiver{
+					{
+						MattermostConfigs: []*mattermostConfig{
+							{
+								Text: "test text",
+							},
+						},
+					},
+				},
+			},
+			golden: "test_mattermost_empty_webhook_url_supported_version.golden",
+		},
+		{
+			name:           "Test mattermost empty webhook_url unsupported version",
+			againstVersion: versionMattermostEmptyWebhookURLNotAllowed,
+			in: &alertmanagerConfig{
+				Global: &globalConfig{
+					MattermostWebhookURL: &commoncfg.URL{
+						URL: &url.URL{
+							Host: "www.test.com",
+						}},
+				},
+				Receivers: []*receiver{
+					{
+						MattermostConfigs: []*mattermostConfig{
+							{
+								Text: "test text",
+							},
+						},
+					},
+				},
+			},
+			expectErr: true,
+		},
+		{
+			name:           "Test text is optional in mattermost config",
+			againstVersion: versionMattermostConfigAllowed,
+			in: &alertmanagerConfig{
+				Receivers: []*receiver{
+					{
+						MattermostConfigs: []*mattermostConfig{
+							{
+								WebhookURL: "http://www.test.com",
+							},
+						},
+					},
+				},
+			},
+			golden: "test_mattermos_text_is_optional.golden",
+		},
+		{
+			name:           "Test mattermost top level attachmend config in supported version",
+			againstVersion: versionMattermostConfigTopLevelAttachmentAllowed,
+			in: &alertmanagerConfig{
+				Receivers: []*receiver{
+					{
+						MattermostConfigs: []*mattermostConfig{
+							{
+								WebhookURL: "http://www.test.com",
+								AuthorName: "test author",
+							},
+						},
+					},
+				},
+			},
+			golden: "test_mattermost_top_level_attachment_config_in_supported_version.golden",
+		},
+		{
+			name:           "Test mattermost top level attachmend config in unsupported version",
+			againstVersion: versionMattermostConfigTopLevelAttachmentNotAllowed,
+			in: &alertmanagerConfig{
+				Receivers: []*receiver{
+					{
+						MattermostConfigs: []*mattermostConfig{
+							{
+								WebhookURL: "http://www.test.com",
+								AuthorName: "test author",
+							},
+						},
+					},
+				},
+			},
+			golden: "test_mattermost_top_level_attachment_config_in_unsupported_version.golden",
+		},
+		{
+			name:           "Test mattermost top level attachmend config fields in supported version",
+			againstVersion: versionMattermostConfigTopLevelAttachmentAllowed,
+			in: &alertmanagerConfig{
+				Receivers: []*receiver{
+					{
+						MattermostConfigs: []*mattermostConfig{
+							{
+								WebhookURL: "http://www.test.com",
+								Fields: []mattermostField{
+									{
+										Title: "foo",
+										Value: "bar",
+									},
+								},
+							},
+						},
+					},
+				},
+			},
+			golden: "test_mattermost_top_level_attachment_config_fields_in_supported_version.golden",
+		},
+		{
+			name:           "Test mattermost top level attachmend config fields in unsupported version",
+			againstVersion: versionMattermostConfigTopLevelAttachmentNotAllowed,
+			in: &alertmanagerConfig{
+				Receivers: []*receiver{
+					{
+						MattermostConfigs: []*mattermostConfig{
+							{
+								WebhookURL: "http://www.test.com",
+								Fields: []mattermostField{
+									{
+										Title: "foo",
+										Value: "bar",
+									},
+								},
+							},
+						},
+					},
+				},
+			},
+			golden: "test_mattermost_top_level_attachment_config_fields_in_unsupported_version.golden",
+		},
 		{
 			name:           "mattermost_configs invalid webhook_url returns error",
 			againstVersion: versionMattermostAllowed,
@@ -8672,6 +10225,66 @@ func TestSanitizeIncidentioConfig(t *testing.T) {
 			},
 			golden: "incidentio_configs_with_http_authorization.golden",
 		},
+		{
+			name:           "incidentio_configs metadata dropped for unsupported versions",
+			againstVersion: semver.Version{Major: 0, Minor: 34},
+			in: &alertmanagerConfig{
+				Receivers: []*receiver{
+					{
+						IncidentioConfigs: []*incidentioConfig{
+							{
+								URL:              "http://example.com",
+								AlertSourceToken: "token123",
+								Metadata: map[string]string{
+									"team":    "platform",
+									"service": "{{ .CommonLabels.service }}",
+								},
+							},
+						},
+					},
+				},
+			},
+			golden: "incidentio_configs_metadata_unsupported_version.golden",
+		},
+		{
+			name:           "incidentio_configs metadata kept for supported versions",
+			againstVersion: semver.Version{Major: 0, Minor: 35},
+			in: &alertmanagerConfig{
+				Receivers: []*receiver{
+					{
+						IncidentioConfigs: []*incidentioConfig{
+							{
+								URL:              "http://example.com",
+								AlertSourceToken: "token123",
+								Metadata: map[string]string{
+									"team":    "platform",
+									"service": "{{ .CommonLabels.service }}",
+								},
+							},
+						},
+					},
+				},
+			},
+			golden: "incidentio_configs_metadata_supported_version.golden",
+		},
+		{
+			name:           "incidentio_configs metadata kept for supported versions",
+			againstVersion: semver.Version{Major: 0, Minor: 35},
+			in: &alertmanagerConfig{
+				Receivers: []*receiver{
+					{
+						IncidentioConfigs: []*incidentioConfig{
+							{
+								URL:              "http://example.com",
+								AlertSourceToken: "token123",
+								Metadata:         map[string]string{},
+							},
+						},
+					},
+				},
+			},
+			golden: "incidentio_configs_metadata_empty_unsupported_version.golden",
+		},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			err := tc.in.sanitize(tc.againstVersion, logger)
@@ -8693,6 +10306,9 @@ func TestSanitizeRoute(t *testing.T) {
 	logger := newNopLogger(t)
 	matcherV2SyntaxAllowed := semver.Version{Major: 0, Minor: 22}
 	matcherV2SyntaxNotAllowed := semver.Version{Major: 0, Minor: 21}
+
+	labelsNotAllowed := semver.Version{Major: 0, Minor: 33}
+	labelsAllowed := semver.Version{Major: 0, Minor: 34}
 
 	namespaceLabel := "namespace"
 	namespaceValue := "test-ns"
@@ -8758,6 +10374,38 @@ func TestSanitizeRoute(t *testing.T) {
 				},
 			},
 			golden: "test_route_with_new_syntax_supported_with_child_routes.golden",
+		},
+		{
+			name:           "Test route with labels unsupported version",
+			againstVersion: labelsNotAllowed,
+			in: &route{
+				Receiver: "test",
+				Match: map[string]string{
+					"some": "value",
+				},
+				Matchers: []string{fmt.Sprintf("%s=%s", namespaceLabel, namespaceValue)},
+				Continue: true,
+				Labels: map[string]string{
+					"label1": "value1",
+				},
+			},
+			golden: "test_route_with_labels_unsupported_version.golden",
+		},
+		{
+			name:           "Test route with labels supported version",
+			againstVersion: labelsAllowed,
+			in: &route{
+				Receiver: "test",
+				Match: map[string]string{
+					"some": "value",
+				},
+				Matchers: []string{fmt.Sprintf("%s=%s", namespaceLabel, namespaceValue)},
+				Continue: true,
+				Labels: map[string]string{
+					"label1": "value1",
+				},
+			},
+			golden: "test_route_with_labels_supported_version.golden",
 		},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
@@ -9029,6 +10677,9 @@ func TestSanitizeTelegramConfig(t *testing.T) {
 	versionWithGlobalTelegramBotToken := semver.Version{Major: 0, Minor: 31}
 	versionWithoutGlobalTelegramBotToken := semver.Version{Major: 0, Minor: 30}
 
+	versionTelegramTimeoutAllowed := semver.Version{Major: 0, Minor: 35}
+	versionTelegramTimeoutNotAllowed := semver.Version{Major: 0, Minor: 34}
+
 	for _, tc := range []struct {
 		name           string
 		againstVersion semver.Version
@@ -9105,6 +10756,44 @@ func TestSanitizeTelegramConfig(t *testing.T) {
 				},
 			},
 			golden: "telegram_no_bot_token_specified_with_global_bot_token_version.golden",
+		},
+		{
+			name:           "timeout field for Telegram config",
+			againstVersion: versionTelegramTimeoutAllowed,
+			in: &alertmanagerConfig{
+				Receivers: []*receiver{
+					{
+						Name: "telegram",
+						TelegramConfigs: []*telegramConfig{
+							{
+								ChatID:   12345,
+								BotToken: "test",
+								Timeout:  new(model.Duration(time.Minute)),
+							},
+						},
+					},
+				},
+			},
+			golden: "timeout_field_for_Telegram_config.golden",
+		},
+		{
+			name:           "timeout field is dropped for unsupported versions for Telegram config",
+			againstVersion: versionTelegramTimeoutNotAllowed,
+			in: &alertmanagerConfig{
+				Receivers: []*receiver{
+					{
+						Name: "telegram",
+						TelegramConfigs: []*telegramConfig{
+							{
+								ChatID:   12345,
+								BotToken: "test",
+								Timeout:  new(model.Duration(time.Minute)),
+							},
+						},
+					},
+				},
+			},
+			golden: "timeout_field_is_dropped_for_unsupported_versions_for_Telegram_config.golden",
 		},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
@@ -9884,6 +11573,8 @@ func TestSanitizeSlackConfig(t *testing.T) {
 
 	versionSlackUpdateMessageAllowed := semver.Version{Major: 0, Minor: 32}
 	versionSlackUpdateMessageNotAllowed := semver.Version{Major: 0, Minor: 31}
+	versionSlackPostUpdatesToThreadAllowed := semver.Version{Major: 0, Minor: 35}
+	versionSlackPostUpdatesToThreadNotAllowed := semver.Version{Major: 0, Minor: 34}
 
 	for _, tc := range []struct {
 		name           string
@@ -9952,7 +11643,7 @@ func TestSanitizeSlackConfig(t *testing.T) {
 					{
 						SlackConfigs: []*slackConfig{
 							{
-								Timeout: ptr.To(model.Duration(time.Minute)),
+								Timeout: new(model.Duration(time.Minute)),
 							},
 						},
 					},
@@ -10057,6 +11748,71 @@ func TestSanitizeSlackConfig(t *testing.T) {
 			},
 			expectErr: true,
 		},
+		{
+			name:           "Test slack post_updates_to_thread unsupported version",
+			againstVersion: versionSlackPostUpdatesToThreadNotAllowed,
+			in: &alertmanagerConfig{
+				Receivers: []*receiver{
+					{
+						SlackConfigs: []*slackConfig{
+							{
+								PostUpdatesToThread: new(true),
+							},
+						},
+					},
+				},
+			},
+			golden: "test_slack_post_updates_to_thread_unsupported_version.golden",
+		},
+		{
+			name:           "Test slack post_updates_to_thread supported version",
+			againstVersion: versionSlackPostUpdatesToThreadAllowed,
+			in: &alertmanagerConfig{
+				Receivers: []*receiver{
+					{
+						SlackConfigs: []*slackConfig{
+							{
+								PostUpdatesToThread: new(true),
+							},
+						},
+					},
+				},
+			},
+			golden: "test_slack_post_updates_to_thread_supported_version.golden",
+		},
+		{
+			name:           "Test slack post_updates_to_thread disabled with default api url",
+			againstVersion: versionSlackPostUpdatesToThreadAllowed,
+			in: &alertmanagerConfig{
+				Receivers: []*receiver{
+					{
+						SlackConfigs: []*slackConfig{
+							{
+								PostUpdatesToThread: new(false),
+							},
+						},
+					},
+				},
+			},
+			golden: "test_slack_post_updates_to_thread_disabled_default_api_url.golden",
+		},
+		{
+			name:           "Test slack post_updates_to_thread custom api url",
+			againstVersion: versionSlackPostUpdatesToThreadAllowed,
+			in: &alertmanagerConfig{
+				Receivers: []*receiver{
+					{
+						SlackConfigs: []*slackConfig{
+							{
+								APIURL:              "https://api.url",
+								PostUpdatesToThread: new(true),
+							},
+						},
+					},
+				},
+			},
+			expectErr: true,
+		},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			err := tc.in.sanitize(tc.againstVersion, logger)
@@ -10072,6 +11828,83 @@ func TestSanitizeSlackConfig(t *testing.T) {
 
 				golden.Assert(t, string(amConfigs), tc.golden)
 			}
+		})
+	}
+}
+
+func TestConvertRouteWithLabels(t *testing.T) {
+	cb := NewConfigBuilder(
+		newNopLogger(t),
+		semver.MustParse("0.34.0"),
+		assets.NewStoreBuilder(nil, nil),
+		&monitoringv1.Alertmanager{
+			ObjectMeta: metav1.ObjectMeta{Namespace: "alertmanager-namespace"},
+		},
+	)
+
+	tests := []struct {
+		name           string
+		route          *monitoringv1alpha1.Route
+		expectedLabels map[string]string
+	}{
+		{
+			name: "nil route returns nil",
+		},
+		{
+			name: "route without labels",
+			route: &monitoringv1alpha1.Route{
+				Receiver: "test-receiver",
+			},
+		},
+		{
+			name: "route with empty labels",
+			route: &monitoringv1alpha1.Route{
+				Receiver: "test-receiver",
+				Labels:   []monitoringv1alpha1.KeyValue{},
+			},
+		},
+		{
+			name: "route with simple labels",
+			route: &monitoringv1alpha1.Route{
+				Receiver: "test-receiver",
+				Labels: []monitoringv1alpha1.KeyValue{
+					{Key: "severity", Value: "critical"},
+					{Key: "team", Value: "platform"},
+				},
+			},
+			expectedLabels: map[string]string{
+				"severity": "critical",
+				"team":     "platform",
+			},
+		},
+		{
+			name: "route with template labels",
+			route: &monitoringv1alpha1.Route{
+				Receiver: "test-receiver",
+				Labels: []monitoringv1alpha1.KeyValue{
+					{Key: "environment", Value: "{{ .Labels.env }}"},
+					{Key: "region", Value: "{{ .ExternalLabels.region }}"},
+				},
+			},
+			expectedLabels: map[string]string{
+				"environment": "{{ .Labels.env }}",
+				"region":      "{{ .ExternalLabels.region }}",
+			},
+		},
+	}
+
+	for _, tc := range tests {
+		t.Run(tc.name, func(t *testing.T) {
+			crKey := types.NamespacedName{Name: "test", Namespace: "default"}
+			got := cb.convertRoute(tc.route, crKey)
+
+			if tc.route == nil {
+				require.Nil(t, got)
+				return
+			}
+
+			require.NotNil(t, got)
+			require.Equal(t, tc.expectedLabels, got.Labels)
 		})
 	}
 }
